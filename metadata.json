@@ -1,0 +1,6 @@
+{
+  "name": "SEAGULL",
+  "description": "SEAGULL Squad Budget, Expense Oversight, and Staff Management Portal with Cloud SQL, AI anomaly insights, and briefing video generation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
