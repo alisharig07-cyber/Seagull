@@ -345,6 +345,7 @@ export default function App() {
     expenseDate: string;
     description: string;
     receiptImage?: string | null;
+    recordAsApproved?: boolean;
   }) => {
     await apiFetch('/api/expenses', token, {
       method: 'POST',
@@ -418,7 +419,6 @@ export default function App() {
   const handleUpdateBudget = async (
     category: string,
     payload: {
-      threeMonthBudgetMvr?: number;
       monthlyBudgetMvr?: number;
       allTimeBudgetMvr?: number;
     }

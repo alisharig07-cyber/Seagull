@@ -56,7 +56,6 @@ interface DashboardViewProps {
   onUpdateBudget?: (
     category: string,
     payload: {
-      threeMonthBudgetMvr?: number;
       monthlyBudgetMvr?: number;
       allTimeBudgetMvr?: number;
     }
@@ -123,10 +122,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     canManageBudgets(currentDesignation) && Boolean(onUpdateBudget);
 
   const utilizationPct =
-    summary.totalAllocatedThreeMonthCents > 0
+    summary.totalAllocatedMonthlyCents > 0
       ? Math.round(
-          (summary.totalApprovedThreeMonthCents /
-            summary.totalAllocatedThreeMonthCents) *
+          (summary.totalApprovedCurrentMonthCents /
+            summary.totalAllocatedMonthlyCents) *
             100
         )
       : 0;
@@ -182,16 +181,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const handleExportReportCsv = () => {
     const header = [
       'Category',
-      '3-Month Allocated (MVR)',
-      'Approved Spent (MVR)',
+      'Monthly Budget (MVR)',
+      'All-Time Budget (MVR)',
+      'Month Approved Spend (MVR)',
+      'All-Time Approved Spend (MVR)',
       'Pending (MVR)',
-      'Remaining (MVR)',
-      'Share (%)',
+      'Monthly Remaining (MVR)',
+      'Monthly Share (%)',
     ];
     const rows = summary.pieChartSlices.map((s) => [
       s.category,
-      (s.allocatedCents / 100).toFixed(2),
+      (s.monthlyBudgetCents / 100).toFixed(2),
+      (s.allTimeBudgetCents / 100).toFixed(2),
       (s.spentCents / 100).toFixed(2),
+      (s.allTimeSpentCents / 100).toFixed(2),
       (s.pendingCents / 100).toFixed(2),
       (s.remainingCents / 100).toFixed(2),
       String(s.sharePercent),
@@ -201,7 +204,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `seagull-3month-budget-report-${summary.windowEnd}.csv`;
+    a.download = `seagull-monthly-budget-report-${summary.windowEnd}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -243,12 +246,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </p>
             <h2 className="text-xl sm:text-2xl font-bold font-display text-white mt-0.5">
               {userIsBudgetOfficer
-                ? 'Rolling 3-Month Budget & Squad Overview'
+                ? 'Monthly & All-Time Budget Overview'
                 : 'Squad Totals, Monthly Summary & Receipts'}
             </h2>
             <p className="text-xs text-[#DCE4F4]/90 mt-1">
               {userIsBudgetOfficer
-                ? `Active Window: ${summary.windowLabel} · ${summary.staffTotal} Personnel · ${expenses.length} Expense Logs${
+                ? `Active Month: ${summary.currentMonthLabel} · ${summary.staffTotal} Personnel · ${expenses.length} Expense Logs${
                     canSeeStaffLogs ? ` · ${staffLogs.length} Staff Logs` : ''
                   }`
                 : `${summary.currentMonthLabel} · ${summary.staffTotal} Personnel · ${uploadedReceipts.length} Uploaded Receipt Images`}
@@ -362,6 +365,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               </p>
             </div>
           </div>
+
+          <BudgetPieChart
+            slices={summary.pieChartSlices}
+            windowLabel={summary.currentMonthLabel}
+            totalAllocatedMonthlyCents={summary.totalAllocatedMonthlyCents}
+            totalAllocatedAllTimeCents={summary.totalAllocatedAllTimeCents}
+            totalSpentMonthlyCents={summary.totalApprovedCurrentMonthCents}
+            totalSpentAllTimeCents={summary.totalApprovedAllTimeCents}
+            canManageBudget={false}
+          />
 
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Uploaded Receipt Images Gallery (Read-Only for Members) */}
@@ -531,7 +544,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       ) : (
         <>
           {/* Budget Officer Full Financial Command View */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div
               onClick={() => onNavigate('staff')}
               className="seagull-camo-surface border border-[#5D6BB4]/35 hover:border-[#384375] rounded-xl p-5 transition-colors cursor-pointer shadow-xs"
@@ -585,40 +598,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     )} · Left: ${formatCurrency(
                       Math.max(0, summary.remainingAllTimeCents)
                     )}`
-                  : 'Zero until all-time budget amounts are added'}
-              </p>
-            </div>
-
-            <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-5 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-600">
-                  3-Month Squad Budget
-                </span>
-                <div className="flex items-center gap-2">
-                  {isBudgetAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenBudgetModal('totals')}
-                      className="text-[11px] font-medium text-[#384375] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <SlidersHorizontal className="w-3 h-3" />
-                      <span>
-                        {summary.totalAllocatedThreeMonthCents > 0
-                          ? 'Edit'
-                          : 'Add'}
-                      </span>
-                    </button>
-                  )}
-                  <Wallet className="w-4 h-4 text-[#384375]" />
-                </div>
-              </div>
-              <p className="text-2xl font-semibold font-mono tabular-nums text-[#262A34] mt-2">
-                {formatCurrency(summary.totalAllocatedThreeMonthCents)}
-              </p>
-              <p className="text-xs text-slate-600 mt-1.5">
-                {summary.totalAllocatedThreeMonthCents > 0
-                  ? `Window: ${summary.windowLabel}`
-                  : 'Zero until 3-month budget amounts are added'}
+                  : 'Zero until budget amounts are added'}
               </p>
             </div>
 
@@ -663,16 +643,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-5 shadow-xs">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-600">
-                  Approved Spend (3 Mo)
+                  Monthly Approved Spend ({summary.currentMonthLabel})
                 </span>
                 <CheckCircle2 className="w-4 h-4 text-[#384375]" />
               </div>
               <p className="text-2xl font-semibold font-mono tabular-nums text-[#384375] mt-2">
-                {formatCurrency(summary.totalApprovedThreeMonthCents)}
+                {formatCurrency(summary.totalApprovedCurrentMonthCents)}
               </p>
               <p className="text-xs text-slate-600 mt-1.5 font-mono tabular-nums">
-                {utilizationPct}% utilized ·{' '}
-                {formatCurrency(Math.max(0, summary.remainingThreeMonthCents))}{' '}
+                {utilizationPct}% of monthly budget ·{' '}
+                {formatCurrency(Math.max(0, summary.remainingMonthlyCents))}{' '}
                 left
               </p>
             </div>
@@ -718,21 +698,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <div className="xl:col-span-7 space-y-6">
               <BudgetPieChart
                 slices={summary.pieChartSlices}
-                windowLabel={summary.windowLabel}
-                totalAllocatedCents={summary.totalAllocatedThreeMonthCents}
+                windowLabel={summary.currentMonthLabel}
+                totalAllocatedMonthlyCents={summary.totalAllocatedMonthlyCents}
+                totalAllocatedAllTimeCents={summary.totalAllocatedAllTimeCents}
+                totalSpentMonthlyCents={summary.totalApprovedCurrentMonthCents}
+                totalSpentAllTimeCents={summary.totalApprovedAllTimeCents}
                 canManageBudget={isBudgetAdmin}
                 onManageBudget={() => handleOpenBudgetModal('upload')}
+                onUploadSpending={() => onNavigate('expenses')}
               />
 
-              {/* Automated 3-Month Monthly Breakdown & Export */}
+              {/* Current Month Expenditure Summary & Export */}
               <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-6 shadow-xs">
                 <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#5D6BB4]/25">
                   <div>
                     <h3 className="text-base font-semibold text-[#262A34]">
-                      Automated 3-Month Expenditure Summary
+                      Current Month Expenditure Summary ({summary.currentMonthLabel})
                     </h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Live PostgreSQL aggregation across {summary.windowLabel}
+                      Live PostgreSQL aggregation starting from {summary.currentMonthLabel}
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -786,16 +770,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <tfoot className="border-t border-[#5D6BB4]/30 bg-[#E9EFFA]/60 text-xs font-semibold">
                       <tr>
                         <td className="py-2.5 pr-4 text-[#262A34]">
-                          3-Month Total ({summary.windowLabel})
+                          This Month Total ({summary.currentMonthLabel})
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
                           {summary.monthlyBreakdown.reduce((s, m) => s + m.count, 0)}
                         </td>
                         <td className="py-2.5 px-4 text-right font-mono tabular-nums text-[#262A34]">
-                          {formatCurrency(summary.totalApprovedThreeMonthCents)}
+                          {formatCurrency(summary.totalApprovedCurrentMonthCents)}
                         </td>
                         <td className="py-2.5 pl-4 text-right font-mono tabular-nums text-[#384375]">
-                          {formatCurrency(summary.totalPendingThreeMonthCents)}
+                          {formatCurrency(summary.totalPendingCurrentMonthCents)}
                         </td>
                       </tr>
                       <tr className="border-t border-[#5D6BB4]/25 bg-[#DCE4F4]/60">
@@ -962,7 +946,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     Pending Budget Receipts ({pendingContributions.length})
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Approving a member&apos;s budget receipt automatically updates Total, 3-Month, Monthly amounts, staff shares, and the pie chart.
+                    Approving a member&apos;s budget receipt automatically updates Monthly Squad Amount, Total Amount, staff shares, and the budget pie chart (spending amounts stay unchanged).
                   </p>
                 </div>
               </div>

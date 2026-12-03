@@ -144,7 +144,10 @@ function redactDashboardForMember(
     pendingApprovalCount: 0,
     pendingContributionCount: 0,
     flaggedExpenseCount: 0,
-    pieChartSlices: [],
+    pieChartSlices: summary.pieChartSlices.map((slice) => ({
+      ...slice,
+      pendingCents: 0,
+    })),
     monthlyBreakdown: [],
     recentPendingExpenses: [],
     pendingBudgetContributions: [],
@@ -859,12 +862,13 @@ app.get('/api/expenses', requireAuth, async (req: AuthRequest, res) => {
       budgetAdmin && typeof req.query.category === 'string'
         ? req.query.category
         : undefined;
-    const threeMonthsOnly = budgetAdmin && req.query.threeMonthsOnly === 'true';
+    const currentMonthOnly =
+      budgetAdmin && req.query.currentMonthOnly === 'true';
 
     const list = await getExpensesList({
       status,
       category,
-      threeMonthsOnly,
+      currentMonthOnly,
     });
     res.json({
       expenses: budgetAdmin ? list : redactExpensesForMember(list),
@@ -888,6 +892,7 @@ app.post('/api/expenses', requireAuth, async (req: AuthRequest, res) => {
       expenseDate,
       description,
       receiptImage,
+      recordAsApproved,
     } = req.body ?? {};
     const parsedAmount = Number(amountAmount ?? amountDollars);
 
@@ -903,12 +908,16 @@ app.post('/api/expenses', requireAuth, async (req: AuthRequest, res) => {
     ) {
       return res.status(400).json({
         error:
-          'Valid title, category (Event or SORC Budget), positive MVR amount, and YYYY-MM-DD date are required.',
+          'Valid title, category (Event, SORC Budget, or Monthly Squad Budget), positive MVR amount, and YYYY-MM-DD date are required.',
       });
     }
 
     const validReceipt = validateOptionalImageDataUrl(receiptImage);
     const amountCents = Math.round(parsedAmount * 100);
+    const budgetAdmin = isBudgetOfficer(req.member.designation);
+    const status: 'Pending' | 'Approved' =
+      budgetAdmin && recordAsApproved !== false ? 'Approved' : 'Pending';
+
     const created = await createExpenseRequest({
       memberId: req.member.id,
       title,
@@ -917,6 +926,8 @@ app.post('/api/expenses', requireAuth, async (req: AuthRequest, res) => {
       expenseDate,
       description: typeof description === 'string' ? description : '',
       receiptImage: validReceipt ?? null,
+      status,
+      reviewerId: budgetAdmin ? req.member.id : null,
     });
 
     res.status(201).json({ expense: created });
@@ -1103,13 +1114,7 @@ app.put(
   requireDesignation(['Budget Officer']),
   async (req: AuthRequest, res) => {
     try {
-      const {
-        category,
-        threeMonthBudgetMvr,
-        threeMonthBudgetDollars,
-        monthlyBudgetMvr,
-        allTimeBudgetMvr,
-      } = req.body ?? {};
+      const { category, monthlyBudgetMvr, allTimeBudgetMvr } = req.body ?? {};
 
       if (
         typeof category !== 'string' ||
@@ -1120,22 +1125,10 @@ app.put(
         });
       }
 
-      const rawThreeMonth = threeMonthBudgetMvr ?? threeMonthBudgetDollars;
       const updates: {
-        threeMonthBudgetCents?: number;
         monthlyBudgetCents?: number;
         allTimeBudgetCents?: number;
       } = {};
-
-      if (rawThreeMonth !== undefined) {
-        const parsed = Number(rawThreeMonth);
-        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 20_000_000) {
-          return res.status(400).json({
-            error: '3-month MVR budget must be between 0 and 20,000,000 MVR.',
-          });
-        }
-        updates.threeMonthBudgetCents = Math.round(parsed * 100);
-      }
 
       if (monthlyBudgetMvr !== undefined) {
         const parsed = Number(monthlyBudgetMvr);
@@ -1158,7 +1151,6 @@ app.put(
       }
 
       if (
-        updates.threeMonthBudgetCents === undefined &&
         updates.monthlyBudgetCents === undefined &&
         updates.allTimeBudgetCents === undefined
       ) {

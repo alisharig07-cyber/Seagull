@@ -9,7 +9,11 @@ export const DESIGNATIONS = [
 
 export type Designation = (typeof DESIGNATIONS)[number];
 
-export const EXPENSE_CATEGORIES = ['Event', 'SORC Budget'] as const;
+export const EXPENSE_CATEGORIES = [
+  'Event',
+  'SORC Budget',
+  'Monthly Squad Budget',
+] as const;
 
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
@@ -123,6 +127,7 @@ export interface BudgetCategorySlice {
   monthlyBudgetCents: number;
   allTimeBudgetCents: number;
   spentCents: number;
+  allTimeSpentCents: number;
   pendingCents: number;
   remainingCents: number;
   sharePercent: number;

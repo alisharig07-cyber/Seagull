@@ -77,7 +77,7 @@ function wrapDbError(context: string, error: unknown): never {
   });
 }
 
-function getThreeMonthWindow(): {
+function getCurrentMonthWindow(): {
   startDate: string;
   endDate: string;
   windowLabel: string;
@@ -87,20 +87,13 @@ function getThreeMonthWindow(): {
   const year = now.getFullYear();
   const month = now.getMonth();
 
-  const monthKeys: { key: string; label: string }[] = [];
-  for (let offset = -2; offset <= 0; offset++) {
-    const d = new Date(year, month + offset, 1);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const label = d.toLocaleDateString('en-US', {
-      month: 'short',
-      year: 'numeric',
-    });
-    monthKeys.push({ key: `${y}-${m}`, label });
-  }
-
-  const startObj = new Date(year, month - 2, 1);
+  const startObj = new Date(year, month, 1);
   const endObj = new Date(year, month + 1, 0);
+  const m = String(month + 1).padStart(2, '0');
+  const label = startObj.toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric',
+  });
 
   const fmt = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
@@ -110,8 +103,8 @@ function getThreeMonthWindow(): {
   return {
     startDate: fmt(startObj),
     endDate: fmt(endObj),
-    windowLabel: `${monthKeys[0].label} – ${monthKeys[2].label}`,
-    monthKeys,
+    windowLabel: label,
+    monthKeys: [{ key: `${year}-${m}`, label }],
   };
 }
 
@@ -322,20 +315,12 @@ export async function ensureInitialSeedData(commanderId: number) {
 
     const existingBudgets = await db.select().from(budgetAllocations);
     if (existingBudgets.length === 0) {
-      const defaults = [
-        {
-          category: 'Event',
-          threeMonthBudgetCents: 0,
-          monthlyBudgetCents: 0,
-          allTimeBudgetCents: 0,
-        },
-        {
-          category: 'SORC Budget',
-          threeMonthBudgetCents: 0,
-          monthlyBudgetCents: 0,
-          allTimeBudgetCents: 0,
-        },
-      ];
+      const defaults = EXPENSE_CATEGORIES.map((category) => ({
+        category,
+        threeMonthBudgetCents: 0,
+        monthlyBudgetCents: 0,
+        allTimeBudgetCents: 0,
+      }));
       await db.insert(budgetAllocations).values(defaults).onConflictDoNothing();
     }
 
@@ -694,10 +679,10 @@ export async function getExpensesList(filters?: {
   status?: string;
   category?: string;
   memberId?: number;
-  threeMonthsOnly?: boolean;
+  currentMonthOnly?: boolean;
 }): Promise<ExpenseDTO[]> {
   try {
-    const { startDate, endDate } = getThreeMonthWindow();
+    const { startDate, endDate } = getCurrentMonthWindow();
     const conditions = [];
 
     if (filters?.status && filters.status !== 'All') {
@@ -709,7 +694,7 @@ export async function getExpensesList(filters?: {
     if (filters?.memberId) {
       conditions.push(eq(expenses.memberId, filters.memberId));
     }
-    if (filters?.threeMonthsOnly) {
+    if (filters?.currentMonthOnly) {
       conditions.push(gte(expenses.expenseDate, startDate));
       conditions.push(lte(expenses.expenseDate, endDate));
     }
@@ -768,8 +753,11 @@ export async function createExpenseRequest(input: {
   expenseDate: string;
   description: string;
   receiptImage?: string | null;
+  status?: 'Pending' | 'Approved';
+  reviewerId?: number | null;
 }) {
   try {
+    const finalStatus = input.status === 'Approved' ? 'Approved' : 'Pending';
     const inserted = await db
       .insert(expenses)
       .values({
@@ -780,7 +768,13 @@ export async function createExpenseRequest(input: {
         expenseDate: input.expenseDate,
         description: input.description.trim(),
         receiptImage: input.receiptImage ?? null,
-        status: 'Pending',
+        status: finalStatus,
+        reviewerId: finalStatus === 'Approved' ? (input.reviewerId ?? input.memberId) : null,
+        reviewNote:
+          finalStatus === 'Approved'
+            ? 'Recorded directly by Budget Officer'
+            : null,
+        reviewedAt: finalStatus === 'Approved' ? new Date() : null,
         isFlagged: false,
         flagReason: null,
       })
@@ -1073,10 +1067,8 @@ export async function createBudgetContribution(input: {
   recordedById: number;
 }) {
   try {
-    const { startDate, endDate, monthKeys } = getThreeMonthWindow();
-    const currentMonth = monthKeys[monthKeys.length - 1];
-    const inThreeMonth =
-      input.contributionDate >= startDate && input.contributionDate <= endDate;
+    const { monthKeys } = getCurrentMonthWindow();
+    const currentMonth = monthKeys[0];
     const inCurrentMonth = input.contributionDate.startsWith(currentMonth.key);
     const shouldApplyTotals =
       input.status === 'Approved' && input.addToBudgetTotals;
@@ -1107,9 +1099,6 @@ export async function createBudgetContribution(input: {
         const existing = existingRows[0];
 
         const nextAllTime = (existing?.allTimeBudgetCents ?? 0) + input.amountCents;
-        const nextThreeMonth =
-          (existing?.threeMonthBudgetCents ?? 0) +
-          (inThreeMonth ? input.amountCents : 0);
         const nextMonthly =
           (existing?.monthlyBudgetCents ?? 0) +
           (inCurrentMonth ? input.amountCents : 0);
@@ -1119,7 +1108,7 @@ export async function createBudgetContribution(input: {
           .values({
             category: input.category,
             allTimeBudgetCents: nextAllTime,
-            threeMonthBudgetCents: nextThreeMonth,
+            threeMonthBudgetCents: 0,
             monthlyBudgetCents: nextMonthly,
             updatedAt: new Date(),
           })
@@ -1127,7 +1116,6 @@ export async function createBudgetContribution(input: {
             target: budgetAllocations.category,
             set: {
               allTimeBudgetCents: nextAllTime,
-              threeMonthBudgetCents: nextThreeMonth,
               monthlyBudgetCents: nextMonthly,
               updatedAt: new Date(),
             },
@@ -1148,8 +1136,8 @@ export async function reviewBudgetContribution(
   reviewNote?: string
 ) {
   try {
-    const { startDate, endDate, monthKeys } = getThreeMonthWindow();
-    const currentMonth = monthKeys[monthKeys.length - 1];
+    const { monthKeys } = getCurrentMonthWindow();
+    const currentMonth = monthKeys[0];
 
     return await db.transaction(async (tx) => {
       const existingRows = await tx
@@ -1182,9 +1170,6 @@ export async function reviewBudgetContribution(
         .returning();
 
       if (shouldApplyTotals) {
-        const inThreeMonth =
-          existing.contributionDate >= startDate &&
-          existing.contributionDate <= endDate;
         const inCurrentMonth = existing.contributionDate.startsWith(
           currentMonth.key
         );
@@ -1197,9 +1182,6 @@ export async function reviewBudgetContribution(
 
         const nextAllTime =
           (alloc?.allTimeBudgetCents ?? 0) + existing.amountCents;
-        const nextThreeMonth =
-          (alloc?.threeMonthBudgetCents ?? 0) +
-          (inThreeMonth ? existing.amountCents : 0);
         const nextMonthly =
           (alloc?.monthlyBudgetCents ?? 0) +
           (inCurrentMonth ? existing.amountCents : 0);
@@ -1209,7 +1191,7 @@ export async function reviewBudgetContribution(
           .values({
             category: existing.category,
             allTimeBudgetCents: nextAllTime,
-            threeMonthBudgetCents: nextThreeMonth,
+            threeMonthBudgetCents: 0,
             monthlyBudgetCents: nextMonthly,
             updatedAt: new Date(),
           })
@@ -1217,7 +1199,6 @@ export async function reviewBudgetContribution(
             target: budgetAllocations.category,
             set: {
               allTimeBudgetCents: nextAllTime,
-              threeMonthBudgetCents: nextThreeMonth,
               monthlyBudgetCents: nextMonthly,
               updatedAt: new Date(),
             },
@@ -1233,8 +1214,8 @@ export async function reviewBudgetContribution(
 
 export async function deleteBudgetContribution(id: number) {
   try {
-    const { startDate, endDate, monthKeys } = getThreeMonthWindow();
-    const currentMonth = monthKeys[monthKeys.length - 1];
+    const { monthKeys } = getCurrentMonthWindow();
+    const currentMonth = monthKeys[0];
 
     return await db.transaction(async (tx) => {
       const deletedRows = await tx
@@ -1251,9 +1232,6 @@ export async function deleteBudgetContribution(id: number) {
           .where(eq(budgetAllocations.category, deleted.category));
         const existing = existingRows[0];
         if (existing) {
-          const inThreeMonth =
-            deleted.contributionDate >= startDate &&
-            deleted.contributionDate <= endDate;
           const inCurrentMonth = deleted.contributionDate.startsWith(
             currentMonth.key
           );
@@ -1265,9 +1243,6 @@ export async function deleteBudgetContribution(id: number) {
                 0,
                 existing.allTimeBudgetCents - deleted.amountCents
               ),
-              threeMonthBudgetCents: inThreeMonth
-                ? Math.max(0, existing.threeMonthBudgetCents - deleted.amountCents)
-                : existing.threeMonthBudgetCents,
               monthlyBudgetCents: inCurrentMonth
                 ? Math.max(0, existing.monthlyBudgetCents - deleted.amountCents)
                 : existing.monthlyBudgetCents,
@@ -1424,8 +1399,8 @@ export async function updateSquadEventBudget(
 
 export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
   try {
-    const { startDate, endDate, windowLabel, monthKeys } = getThreeMonthWindow();
-    const currentMonth = monthKeys[monthKeys.length - 1];
+    const { startDate, endDate, windowLabel, monthKeys } = getCurrentMonthWindow();
+    const currentMonth = monthKeys[0];
 
     const [members, budgets, allExpenses, upcomingEvents, contributionRows] =
       await Promise.all([
@@ -1446,17 +1421,17 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
     const staffTotal = members.length;
     const activeStaffCount = members.filter((m) => m.status === 'Active').length;
 
-    const threeMonthExpenses = allExpenses.filter(
-      (e) => e.expenseDate >= startDate && e.expenseDate <= endDate
-    );
     const currentMonthExpenses = allExpenses.filter((e) =>
       e.expenseDate.startsWith(currentMonth.key)
     );
-
-    const totalAllocatedThreeMonthCents = budgets.reduce(
-      (sum, b) => sum + b.threeMonthBudgetCents,
-      0
+    const approvedCurrentMonth = currentMonthExpenses.filter(
+      (e) => e.status === 'Approved'
     );
+    const pendingCurrentMonth = currentMonthExpenses.filter(
+      (e) => e.status === 'Pending'
+    );
+    const approvedAllTime = allExpenses.filter((e) => e.status === 'Approved');
+
     const totalAllocatedMonthlyCents = budgets.reduce(
       (sum, b) => sum + b.monthlyBudgetCents,
       0
@@ -1466,36 +1441,21 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
       0
     );
 
-    const approvedThreeMonth = threeMonthExpenses.filter(
-      (e) => e.status === 'Approved'
-    );
-    const pendingThreeMonth = threeMonthExpenses.filter(
-      (e) => e.status === 'Pending'
-    );
-
-    const totalApprovedThreeMonthCents = approvedThreeMonth.reduce(
+    const totalApprovedCurrentMonthCents = approvedCurrentMonth.reduce(
       (sum, e) => sum + e.amountCents,
       0
     );
-    const totalPendingThreeMonthCents = pendingThreeMonth.reduce(
+    const totalPendingCurrentMonthCents = pendingCurrentMonth.reduce(
       (sum, e) => sum + e.amountCents,
       0
     );
-    const remainingThreeMonthCents =
-      totalAllocatedThreeMonthCents - totalApprovedThreeMonthCents;
-
-    const totalApprovedCurrentMonthCents = currentMonthExpenses
-      .filter((e) => e.status === 'Approved')
-      .reduce((sum, e) => sum + e.amountCents, 0);
-    const totalPendingCurrentMonthCents = currentMonthExpenses
-      .filter((e) => e.status === 'Pending')
-      .reduce((sum, e) => sum + e.amountCents, 0);
     const remainingMonthlyCents =
       totalAllocatedMonthlyCents - totalApprovedCurrentMonthCents;
 
-    const totalApprovedAllTimeCents = allExpenses
-      .filter((e) => e.status === 'Approved')
-      .reduce((sum, e) => sum + e.amountCents, 0);
+    const totalApprovedAllTimeCents = approvedAllTime.reduce(
+      (sum, e) => sum + e.amountCents,
+      0
+    );
     const totalPendingAllTimeCents = allExpenses
       .filter((e) => e.status === 'Pending')
       .reduce((sum, e) => sum + e.amountCents, 0);
@@ -1503,39 +1463,38 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
       totalAllocatedAllTimeCents - totalApprovedAllTimeCents;
 
     const pieChartSlices: BudgetCategorySlice[] = budgets.map((b) => {
-      const catApproved = approvedThreeMonth
+      const catApproved = approvedCurrentMonth
         .filter((e) => e.category === b.category)
         .reduce((s, e) => s + e.amountCents, 0);
-      const catPending = pendingThreeMonth
+      const catAllTimeApproved = approvedAllTime
+        .filter((e) => e.category === b.category)
+        .reduce((s, e) => s + e.amountCents, 0);
+      const catPending = pendingCurrentMonth
         .filter((e) => e.category === b.category)
         .reduce((s, e) => s + e.amountCents, 0);
 
       const sharePercent =
-        totalAllocatedThreeMonthCents > 0
+        totalAllocatedMonthlyCents > 0
           ? Number(
-              (
-                (b.threeMonthBudgetCents / totalAllocatedThreeMonthCents) *
-                100
-              ).toFixed(1)
+              ((b.monthlyBudgetCents / totalAllocatedMonthlyCents) * 100).toFixed(1)
             )
           : 0;
 
       return {
         category: b.category,
-        allocatedCents: b.threeMonthBudgetCents,
+        allocatedCents: b.monthlyBudgetCents,
         monthlyBudgetCents: b.monthlyBudgetCents,
         allTimeBudgetCents: b.allTimeBudgetCents,
         spentCents: catApproved,
+        allTimeSpentCents: catAllTimeApproved,
         pendingCents: catPending,
-        remainingCents: b.threeMonthBudgetCents - catApproved,
+        remainingCents: b.monthlyBudgetCents - catApproved,
         sharePercent,
       };
     });
 
     const monthlyBreakdown: MonthlySummary[] = monthKeys.map(({ key, label }) => {
-      const inMonth = threeMonthExpenses.filter((e) =>
-        e.expenseDate.startsWith(key)
-      );
+      const inMonth = allExpenses.filter((e) => e.expenseDate.startsWith(key));
       return {
         monthKey: key,
         label,
@@ -1580,7 +1539,7 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
         })),
     ].sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
 
-    const flaggedExpenseCount = threeMonthExpenses.filter(
+    const flaggedExpenseCount = currentMonthExpenses.filter(
       (e) => e.isFlagged
     ).length;
 
@@ -1598,10 +1557,10 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
       currentMonthLabel: currentMonth.label,
       staffTotal,
       activeStaffCount,
-      totalAllocatedThreeMonthCents,
-      totalApprovedThreeMonthCents,
-      totalPendingThreeMonthCents,
-      remainingThreeMonthCents,
+      totalAllocatedThreeMonthCents: totalAllocatedMonthlyCents,
+      totalApprovedThreeMonthCents: totalApprovedCurrentMonthCents,
+      totalPendingThreeMonthCents: totalPendingCurrentMonthCents,
+      remainingThreeMonthCents: remainingMonthlyCents,
       totalAllocatedMonthlyCents,
       totalApprovedCurrentMonthCents,
       totalPendingCurrentMonthCents,
@@ -2002,8 +1961,8 @@ export async function getFullPortalSyncData(): Promise<{
   regulations: RegulationDTO[];
 }> {
   try {
-    const { startDate, endDate, windowLabel, monthKeys } = getThreeMonthWindow();
-    const currentMonth = monthKeys[monthKeys.length - 1];
+    const { startDate, endDate, windowLabel, monthKeys } = getCurrentMonthWindow();
+    const currentMonth = monthKeys[0];
     const today = offsetDateStr(0);
     const todayMs = new Date(`${today}T00:00:00`).getTime();
 
@@ -2211,23 +2170,17 @@ export async function getFullPortalSyncData(): Promise<{
       };
     });
 
-    const threeMonthExpenses = mappedExpenses.filter(
-      (e) => e.expenseDate >= startDate && e.expenseDate <= endDate
-    );
     const currentMonthExpenses = mappedExpenses.filter((e) =>
       e.expenseDate.startsWith(currentMonth.key)
     );
-    const approvedThreeMonth = threeMonthExpenses.filter(
+    const approvedCurrentMonth = currentMonthExpenses.filter(
       (e) => e.status === 'Approved'
     );
-    const pendingThreeMonth = threeMonthExpenses.filter(
+    const pendingCurrentMonth = currentMonthExpenses.filter(
       (e) => e.status === 'Pending'
     );
+    const approvedAllTime = mappedExpenses.filter((e) => e.status === 'Approved');
 
-    const totalAllocatedThreeMonthCents = budgets.reduce(
-      (sum, b) => sum + b.threeMonthBudgetCents,
-      0
-    );
     const totalAllocatedMonthlyCents = budgets.reduce(
       (sum, b) => sum + b.monthlyBudgetCents,
       0
@@ -2237,29 +2190,21 @@ export async function getFullPortalSyncData(): Promise<{
       0
     );
 
-    const totalApprovedThreeMonthCents = approvedThreeMonth.reduce(
+    const totalApprovedCurrentMonthCents = approvedCurrentMonth.reduce(
       (sum, e) => sum + e.amountCents,
       0
     );
-    const totalPendingThreeMonthCents = pendingThreeMonth.reduce(
+    const totalPendingCurrentMonthCents = pendingCurrentMonth.reduce(
       (sum, e) => sum + e.amountCents,
       0
     );
-    const remainingThreeMonthCents =
-      totalAllocatedThreeMonthCents - totalApprovedThreeMonthCents;
-
-    const totalApprovedCurrentMonthCents = currentMonthExpenses
-      .filter((e) => e.status === 'Approved')
-      .reduce((sum, e) => sum + e.amountCents, 0);
-    const totalPendingCurrentMonthCents = currentMonthExpenses
-      .filter((e) => e.status === 'Pending')
-      .reduce((sum, e) => sum + e.amountCents, 0);
     const remainingMonthlyCents =
       totalAllocatedMonthlyCents - totalApprovedCurrentMonthCents;
 
-    const totalApprovedAllTimeCents = mappedExpenses
-      .filter((e) => e.status === 'Approved')
-      .reduce((sum, e) => sum + e.amountCents, 0);
+    const totalApprovedAllTimeCents = approvedAllTime.reduce(
+      (sum, e) => sum + e.amountCents,
+      0
+    );
     const totalPendingAllTimeCents = mappedExpenses
       .filter((e) => e.status === 'Pending')
       .reduce((sum, e) => sum + e.amountCents, 0);
@@ -2267,37 +2212,38 @@ export async function getFullPortalSyncData(): Promise<{
       totalAllocatedAllTimeCents - totalApprovedAllTimeCents;
 
     const pieChartSlices: BudgetCategorySlice[] = budgets.map((b) => {
-      const catApproved = approvedThreeMonth
+      const catApproved = approvedCurrentMonth
         .filter((e) => e.category === b.category)
         .reduce((s, e) => s + e.amountCents, 0);
-      const catPending = pendingThreeMonth
+      const catAllTimeApproved = approvedAllTime
+        .filter((e) => e.category === b.category)
+        .reduce((s, e) => s + e.amountCents, 0);
+      const catPending = pendingCurrentMonth
         .filter((e) => e.category === b.category)
         .reduce((s, e) => s + e.amountCents, 0);
 
       const sharePercent =
-        totalAllocatedThreeMonthCents > 0
+        totalAllocatedMonthlyCents > 0
           ? Number(
-              (
-                (b.threeMonthBudgetCents / totalAllocatedThreeMonthCents) *
-                100
-              ).toFixed(1)
+              ((b.monthlyBudgetCents / totalAllocatedMonthlyCents) * 100).toFixed(1)
             )
           : 0;
 
       return {
         category: b.category,
-        allocatedCents: b.threeMonthBudgetCents,
+        allocatedCents: b.monthlyBudgetCents,
         monthlyBudgetCents: b.monthlyBudgetCents,
         allTimeBudgetCents: b.allTimeBudgetCents,
         spentCents: catApproved,
+        allTimeSpentCents: catAllTimeApproved,
         pendingCents: catPending,
-        remainingCents: b.threeMonthBudgetCents - catApproved,
+        remainingCents: b.monthlyBudgetCents - catApproved,
         sharePercent,
       };
     });
 
     const monthlyBreakdown: MonthlySummary[] = monthKeys.map(({ key, label }) => {
-      const inMonth = threeMonthExpenses.filter((e) =>
+      const inMonth = mappedExpenses.filter((e) =>
         e.expenseDate.startsWith(key)
       );
       return {
@@ -2314,7 +2260,7 @@ export async function getFullPortalSyncData(): Promise<{
     });
 
     const allPending = mappedExpenses.filter((e) => e.status === 'Pending');
-    const flaggedExpenseCount = threeMonthExpenses.filter(
+    const flaggedExpenseCount = currentMonthExpenses.filter(
       (e) => e.isFlagged
     ).length;
 
@@ -2363,10 +2309,10 @@ export async function getFullPortalSyncData(): Promise<{
       currentMonthLabel: currentMonth.label,
       staffTotal: members.length,
       activeStaffCount: members.filter((m) => m.status === 'Active').length,
-      totalAllocatedThreeMonthCents,
-      totalApprovedThreeMonthCents,
-      totalPendingThreeMonthCents,
-      remainingThreeMonthCents,
+      totalAllocatedThreeMonthCents: totalAllocatedMonthlyCents,
+      totalApprovedThreeMonthCents: totalApprovedCurrentMonthCents,
+      totalPendingThreeMonthCents: totalPendingCurrentMonthCents,
+      remainingThreeMonthCents: remainingMonthlyCents,
       totalAllocatedMonthlyCents,
       totalApprovedCurrentMonthCents,
       totalPendingCurrentMonthCents,

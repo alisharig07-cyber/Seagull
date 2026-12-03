@@ -28,6 +28,7 @@ import {
 import { compressImageFile, formatCurrency } from '../lib/api';
 import { exportExpensesLogsPdf } from '../lib/pdfExport';
 import { BudgetUploadModal } from './BudgetUploadModal';
+import { BudgetPieChart } from './BudgetPieChart';
 import { StaffContributionsCard } from './StaffContributionsCard';
 
 interface ExpensesViewProps {
@@ -45,6 +46,7 @@ interface ExpensesViewProps {
     expenseDate: string;
     description: string;
     receiptImage?: string | null;
+    recordAsApproved?: boolean;
   }) => Promise<void>;
   onEditExpense: (
     id: number,
@@ -68,7 +70,6 @@ interface ExpensesViewProps {
   onUpdateBudget: (
     category: string,
     payload: {
-      threeMonthBudgetMvr?: number;
       monthlyBudgetMvr?: number;
       allTimeBudgetMvr?: number;
     }
@@ -131,6 +132,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const [expenseDate, setExpenseDate] = useState(todayStr);
   const [description, setDescription] = useState('');
   const [receiptImage, setReceiptImage] = useState<string | null>(null);
+  const [recordAsApproved, setRecordAsApproved] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -246,11 +248,13 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
         expenseDate,
         description,
         receiptImage,
+        recordAsApproved: userIsBudgetOfficer ? recordAsApproved : false,
       });
       setTitle('');
       setAmountMvr('');
       setDescription('');
       setReceiptImage(null);
+      setRecordAsApproved(true);
       setShowSubmitModal(false);
     } catch (err: any) {
       setFormError(err.message || 'Failed to submit expense');
@@ -363,9 +367,6 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
   const allTimeBudgetCents =
     summary?.totalAllocatedAllTimeCents ??
     budgets.reduce((s, b) => s + b.allTimeBudgetCents, 0);
-  const threeMonthBudgetCents =
-    summary?.totalAllocatedThreeMonthCents ??
-    budgets.reduce((s, b) => s + b.threeMonthBudgetCents, 0);
   const monthlyBudgetCents =
     summary?.totalAllocatedMonthlyCents ??
     budgets.reduce((s, b) => s + b.monthlyBudgetCents, 0);
@@ -374,7 +375,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
     <div className="space-y-6">
       {!userIsBudgetOfficer ? (
         <>
-          {/* Member View: Total Amount & Monthly Amount Cards Only */}
+          {/* Member View: Total Amount, Monthly Amount & Dual Pie Charts */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-5 shadow-xs">
               <div className="flex items-center justify-between gap-2">
@@ -411,6 +412,18 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               </p>
             </div>
           </div>
+
+          {summary && (
+            <BudgetPieChart
+              slices={summary.pieChartSlices}
+              windowLabel={summary.currentMonthLabel}
+              totalAllocatedMonthlyCents={summary.totalAllocatedMonthlyCents}
+              totalAllocatedAllTimeCents={summary.totalAllocatedAllTimeCents}
+              totalSpentMonthlyCents={summary.totalApprovedCurrentMonthCents}
+              totalSpentAllTimeCents={summary.totalApprovedAllTimeCents}
+              canManageBudget={false}
+            />
+          )}
 
           {contributionNotice && (
             <div className="p-3.5 rounded-xl bg-[#EDF2FC] border border-[#5D6BB4]/40 text-xs text-[#262A34] flex items-center justify-between gap-3">
@@ -525,7 +538,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
       ) : (
         <>
           {/* Budget Officer Full Financial & Oversight View */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-4 shadow-xs">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-slate-600">
@@ -552,35 +565,6 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                       Math.max(0, summary.remainingAllTimeCents)
                     )}`
                   : 'Total allocated budget of all time'}
-              </p>
-            </div>
-
-            <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-4 shadow-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-slate-600">
-                  3-Month Squad Budget
-                </span>
-                {isBudgetAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenBudgetModal('totals')}
-                    className="text-[11px] font-medium text-[#384375] hover:underline cursor-pointer"
-                  >
-                    Edit
-                  </button>
-                )}
-              </div>
-              <p className="text-xl font-semibold font-mono tabular-nums text-[#262A34] mt-1.5">
-                {formatCurrency(threeMonthBudgetCents)}
-              </p>
-              <p className="text-[11px] text-slate-600 mt-1 font-mono tabular-nums">
-                {summary
-                  ? `Spent (3 Mo): ${formatCurrency(
-                      summary.totalApprovedThreeMonthCents
-                    )} · Left: ${formatCurrency(
-                      Math.max(0, summary.remainingThreeMonthCents)
-                    )}`
-                  : 'Rolling 3-month allocation'}
               </p>
             </div>
 
@@ -616,6 +600,26 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
               </p>
             </div>
           </div>
+
+          {summary && (
+            <BudgetPieChart
+              slices={summary.pieChartSlices}
+              windowLabel={summary.currentMonthLabel}
+              totalAllocatedMonthlyCents={summary.totalAllocatedMonthlyCents}
+              totalAllocatedAllTimeCents={summary.totalAllocatedAllTimeCents}
+              totalSpentMonthlyCents={summary.totalApprovedCurrentMonthCents}
+              totalSpentAllTimeCents={summary.totalApprovedAllTimeCents}
+              canManageBudget={isBudgetAdmin}
+              onManageBudget={() => handleOpenBudgetModal('upload')}
+              onUploadSpending={() => {
+                setFormError(null);
+                setReceiptImage(null);
+                setRecordAsApproved(true);
+                setCategory(EXPENSE_CATEGORIES[0]);
+                setShowSubmitModal(true);
+              }}
+            />
+          )}
 
           {/* Filter & Action Toolbar */}
           <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-5 flex flex-wrap items-center justify-between gap-4 shadow-xs">
@@ -692,13 +696,14 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 onClick={() => {
                   setFormError(null);
                   setReceiptImage(null);
+                  setRecordAsApproved(true);
                   setCategory(EXPENSE_CATEGORIES[0]);
                   setShowSubmitModal(true);
                 }}
                 className="px-4 py-2 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Submit Expense</span>
+                <span>{userIsBudgetOfficer ? 'Upload Spending' : 'Submit Expense'}</span>
               </button>
             </div>
           </div>
@@ -899,7 +904,7 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   Pending Member Budget Receipts ({pendingContributions.length})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Approving these receipts automatically updates Total, 3-Month, Monthly amounts, staff shares, and the pie chart.
+                  Approving these receipts automatically updates Monthly Squad Amount, Total Amount, staff shares, and the budget pie chart (spending amounts stay unchanged).
                 </p>
               </div>
               <div className="overflow-x-auto mt-3">
@@ -1005,7 +1010,9 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
           <div className="bg-white border border-[#5D6BB4]/35 rounded-2xl w-full max-w-md p-6 shadow-lg my-8">
             <div className="flex items-center justify-between pb-3 border-b border-slate-100">
               <h3 className="text-lg font-semibold text-[#262A34]">
-                Submit Squad Expense
+                {userIsBudgetOfficer
+                  ? 'Upload Spending Amount (MVR)'
+                  : 'Submit Squad Expense'}
               </h3>
               <button
                 type="button"
@@ -1137,6 +1144,20 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                 )}
               </div>
 
+              {userIsBudgetOfficer && (
+                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-[#EDF2FC] border border-[#5D6BB4]/30 text-xs text-[#262A34] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={recordAsApproved}
+                    onChange={(e) => setRecordAsApproved(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-[#384375] focus:ring-[#384375]"
+                  />
+                  <span>
+                    Record immediately as <strong>Approved Spending</strong> (updates Spending Amount and Spending Pie Chart only — budget totals stay unchanged).
+                  </span>
+                </label>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1150,7 +1171,11 @@ export const ExpensesView: React.FC<ExpensesViewProps> = ({
                   disabled={submitting}
                   className="px-4 py-2 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg cursor-pointer"
                 >
-                  {submitting ? 'Submitting...' : 'Submit for Approval'}
+                  {submitting
+                    ? 'Submitting...'
+                    : userIsBudgetOfficer && recordAsApproved
+                    ? 'Upload Spending'
+                    : 'Submit for Approval'}
                 </button>
               </div>
             </form>

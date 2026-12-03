@@ -95,15 +95,15 @@ export function exportCompleteLogsPdf(params: {
 
   addHeaderBanner(
     doc,
-    'Complete Portal Logs & 3-Month Financial Report',
-    `Window: ${summary.windowLabel}`
+    'Complete Portal Logs & Monthly Financial Report',
+    `Month: ${summary.currentMonthLabel}`
   );
 
   let y = 34;
   y = addSectionTitle(
     doc,
     y,
-    '1. All-Time, 3-Month & Monthly Budget Allocation Overview (MVR)'
+    '1. All-Time & Monthly Budget Allocation Overview (MVR)'
   );
 
   autoTable(doc, {
@@ -126,13 +126,6 @@ export function exportCompleteLogsPdf(params: {
         formatCurrency(summary.remainingAllTimeCents),
       ],
       [
-        `3-Month Squad Budget (${summary.windowLabel})`,
-        formatCurrency(summary.totalAllocatedThreeMonthCents),
-        formatCurrency(summary.totalApprovedThreeMonthCents),
-        formatCurrency(summary.totalPendingThreeMonthCents),
-        formatCurrency(summary.remainingThreeMonthCents),
-      ],
-      [
         `Monthly Total Budget (${summary.currentMonthLabel})`,
         formatCurrency(summary.totalAllocatedMonthlyCents),
         formatCurrency(summary.totalApprovedCurrentMonthCents),
@@ -153,20 +146,20 @@ export function exportCompleteLogsPdf(params: {
       [
         'Category',
         'Monthly Budget',
-        '3-Mo Allocated',
         'All-Time Budget',
-        '3-Mo Approved Spent',
-        '3-Mo Pending',
-        '3-Mo Remaining',
-        '3-Mo Share %',
+        'Month Approved Spend',
+        'All-Time Approved Spend',
+        'Pending',
+        'Monthly Remaining',
+        'Monthly Share %',
       ],
     ],
     body: summary.pieChartSlices.map((s) => [
       s.category,
       formatCurrency(s.monthlyBudgetCents),
-      formatCurrency(s.allocatedCents),
       formatCurrency(s.allTimeBudgetCents),
       formatCurrency(s.spentCents),
+      formatCurrency(s.allTimeSpentCents),
       formatCurrency(s.pendingCents),
       formatCurrency(s.remainingCents),
       `${s.sharePercent}%`,
@@ -175,11 +168,11 @@ export function exportCompleteLogsPdf(params: {
       [
         'TOTAL',
         formatCurrency(summary.totalAllocatedMonthlyCents),
-        formatCurrency(summary.totalAllocatedThreeMonthCents),
         formatCurrency(summary.totalAllocatedAllTimeCents),
-        formatCurrency(summary.totalApprovedThreeMonthCents),
-        formatCurrency(summary.totalPendingThreeMonthCents),
-        formatCurrency(summary.remainingThreeMonthCents),
+        formatCurrency(summary.totalApprovedCurrentMonthCents),
+        formatCurrency(summary.totalApprovedAllTimeCents),
+        formatCurrency(summary.totalPendingCurrentMonthCents),
+        formatCurrency(summary.remainingMonthlyCents),
         '100%',
       ],
     ],

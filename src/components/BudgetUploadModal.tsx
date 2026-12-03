@@ -29,7 +29,6 @@ interface BudgetUploadModalProps {
   onUpdateBudget?: (
     category: string,
     payload: {
-      threeMonthBudgetMvr?: number;
       monthlyBudgetMvr?: number;
       allTimeBudgetMvr?: number;
     }
@@ -66,7 +65,7 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
 
   // Direct category totals state
   const [budgetDrafts, setBudgetDrafts] = useState<
-    Record<string, { monthly: string; threeMonth: string; allTime: string }>
+    Record<string, { monthly: string; allTime: string }>
   >({});
 
   useEffect(() => {
@@ -83,22 +82,16 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
 
     const fmt = (cents: number) =>
       String((cents / 100).toFixed(2).replace(/\.00$/, ''));
-    const drafts: Record<
-      string,
-      { monthly: string; threeMonth: string; allTime: string }
-    > = {};
+    const drafts: Record<string, { monthly: string; allTime: string }> = {};
     for (const cat of EXPENSE_CATEGORIES) {
       const budgetRow = budgets.find((b) => b.category === cat);
       const sliceRow = summary?.pieChartSlices.find((s) => s.category === cat);
-      const threeMo =
-        budgetRow?.threeMonthBudgetCents ?? sliceRow?.allocatedCents ?? 0;
       const monthly =
         budgetRow?.monthlyBudgetCents ?? sliceRow?.monthlyBudgetCents ?? 0;
       const allTime =
         budgetRow?.allTimeBudgetCents ?? sliceRow?.allTimeBudgetCents ?? 0;
       drafts[cat] = {
         monthly: fmt(monthly),
-        threeMonth: fmt(threeMo),
         allTime: fmt(allTime),
       };
     }
@@ -167,15 +160,10 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
       for (const cat of EXPENSE_CATEGORIES) {
         const entry = budgetDrafts[cat];
         const monthlyVal = Number(entry?.monthly ?? '0');
-        const threeMonthVal = Number(entry?.threeMonth ?? '0');
         const allTimeVal = Number(entry?.allTime ?? '0');
         await onUpdateBudget(cat, {
           monthlyBudgetMvr:
             Number.isFinite(monthlyVal) && monthlyVal >= 0 ? monthlyVal : 0,
-          threeMonthBudgetMvr:
-            Number.isFinite(threeMonthVal) && threeMonthVal >= 0
-              ? threeMonthVal
-              : 0,
           allTimeBudgetMvr:
             Number.isFinite(allTimeVal) && allTimeVal >= 0 ? allTimeVal : 0,
         });
@@ -389,15 +377,14 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                 />
                 <span>
                   Automatically add this amount to the squad&apos;s{' '}
-                  <strong>All-Time</strong>, <strong>3-Month</strong>, and{' '}
-                  <strong>Monthly</strong> budget totals (based on the contribution date).
+                  <strong>Monthly Squad Amount</strong> and{' '}
+                  <strong>Total Amount</strong> only (spending amounts stay unchanged).
                 </span>
               </label>
             ) : (
               <div className="p-3 rounded-lg bg-[#EDF2FC] border border-[#5D6BB4]/30 text-xs text-[#262A34]">
-                Once approved by a <strong>Budget Officer</strong>, this receipt amount will automatically update the squad&apos;s{' '}
-                <strong>Total</strong>, <strong>3-Month</strong>, and{' '}
-                <strong>Monthly</strong> amounts, the pie chart, and staff contributions.
+                Once approved by a <strong>Budget Officer</strong>, this receipt amount will automatically update the{' '}
+                <strong>Monthly Squad Amount</strong>, <strong>Total Amount</strong>, staff contributions, and the budget pie chart.
               </div>
             )}
 
@@ -432,11 +419,8 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                     <th className="py-2 px-2 font-semibold text-right">
                       Monthly Budget (MVR)
                     </th>
-                    <th className="py-2 px-2 font-semibold text-right">
-                      3-Month Budget (MVR)
-                    </th>
                     <th className="py-2 pl-2 font-semibold text-right">
-                      All-Time Total (MVR)
+                      Total Budget (All-Time MVR)
                     </th>
                   </tr>
                 </thead>
@@ -444,7 +428,6 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                   {EXPENSE_CATEGORIES.map((cat) => {
                     const entry = budgetDrafts[cat] ?? {
                       monthly: '0',
-                      threeMonth: '0',
                       allTime: '0',
                     };
                     return (
@@ -464,7 +447,6 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                                 [cat]: {
                                   ...(prev[cat] ?? {
                                     monthly: '0',
-                                    threeMonth: '0',
                                     allTime: '0',
                                   }),
                                   monthly: e.target.value,
@@ -472,30 +454,7 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                               }))
                             }
                             aria-label={`${cat} monthly budget MVR`}
-                            className="w-full min-w-[110px] px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375] text-right"
-                          />
-                        </td>
-                        <td className="py-3 px-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="0.01"
-                            value={entry.threeMonth}
-                            onChange={(e) =>
-                              setBudgetDrafts((prev) => ({
-                                ...prev,
-                                [cat]: {
-                                  ...(prev[cat] ?? {
-                                    monthly: '0',
-                                    threeMonth: '0',
-                                    allTime: '0',
-                                  }),
-                                  threeMonth: e.target.value,
-                                },
-                              }))
-                            }
-                            aria-label={`${cat} 3-month budget MVR`}
-                            className="w-full min-w-[110px] px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375] text-right"
+                            className="w-full min-w-[120px] px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375] text-right"
                           />
                         </td>
                         <td className="py-3 pl-2">
@@ -510,7 +469,6 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                                 [cat]: {
                                   ...(prev[cat] ?? {
                                     monthly: '0',
-                                    threeMonth: '0',
                                     allTime: '0',
                                   }),
                                   allTime: e.target.value,
@@ -518,7 +476,7 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                               }))
                             }
                             aria-label={`${cat} all-time budget MVR`}
-                            className="w-full min-w-[110px] px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375] text-right"
+                            className="w-full min-w-[120px] px-2.5 py-1.5 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375] text-right"
                           />
                         </td>
                       </tr>
@@ -535,18 +493,6 @@ export const BudgetUploadModal: React.FC<BudgetUploadModalProps> = ({
                             sum +
                             Math.round(
                               (Number(budgetDrafts[cat]?.monthly) || 0) * 100
-                            ),
-                          0
-                        )
-                      )}
-                    </td>
-                    <td className="py-2.5 px-2 text-right font-mono tabular-nums">
-                      {formatCurrency(
-                        EXPENSE_CATEGORIES.reduce(
-                          (sum, cat) =>
-                            sum +
-                            Math.round(
-                              (Number(budgetDrafts[cat]?.threeMonth) || 0) * 100
                             ),
                           0
                         )
