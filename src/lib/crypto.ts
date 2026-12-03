@@ -1,10 +1,20 @@
 import crypto from 'crypto';
 
-// Runtime-generated fallback secret if SESSION_SECRET env var is not configured
-const RUNTIME_SESSION_SECRET =
+// Session signing secret initialized from env var or persistent Cloud SQL portal_settings
+let activeSessionSecret: string =
   process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
     ? process.env.SESSION_SECRET
     : crypto.randomBytes(32).toString('hex');
+
+export function setSessionSecret(secret: string) {
+  if (secret && secret.length >= 16) {
+    activeSessionSecret = secret;
+  }
+}
+
+export function hasCustomEnvSessionSecret(): boolean {
+  return Boolean(process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16);
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -33,7 +43,7 @@ export interface PortalTokenPayload {
 
 export function signPortalToken(
   payload: Omit<PortalTokenPayload, 'exp'>,
-  ttlSeconds = 60 * 60 * 12
+  ttlSeconds = 60 * 60 * 24 * 7
 ): string {
   const fullPayload: PortalTokenPayload = {
     ...payload,
@@ -41,7 +51,7 @@ export function signPortalToken(
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
   const sig = crypto
-    .createHmac('sha256', RUNTIME_SESSION_SECRET)
+    .createHmac('sha256', activeSessionSecret)
     .update(encoded)
     .digest('base64url');
   return `sg.${encoded}.${sig}`;
@@ -55,7 +65,7 @@ export function verifyPortalToken(token: string): PortalTokenPayload | null {
   if (!encoded || !sig) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', RUNTIME_SESSION_SECRET)
+    .createHmac('sha256', activeSessionSecret)
     .update(encoded)
     .digest('base64url');
 

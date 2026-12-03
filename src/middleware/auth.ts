@@ -1,7 +1,8 @@
-import { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { verifyPortalToken } from '../lib/crypto.ts';
 import {
+  ensurePersistentSessionSecret,
   findOrCreateMemberForFirebaseUser,
   getMemberById,
   getOrCreateFirebaseUser,
@@ -40,6 +41,7 @@ export const requireAuth = async (
   }
 
   if (token.startsWith('sg.')) {
+    await ensurePersistentSessionSecret();
     const payload = verifyPortalToken(token);
     if (!payload) {
       return res

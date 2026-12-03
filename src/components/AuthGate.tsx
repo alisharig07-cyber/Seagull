@@ -1,19 +1,19 @@
 import React, { useState } from 'react';
-import { signInWithPopup } from 'firebase/auth';
 import { Shield, Lock, User, KeyRound, ArrowRight, AlertCircle } from 'lucide-react';
-import { auth, googleAuthProvider } from '../lib/firebase';
 import { apiFetch } from '../lib/api';
 
 interface AuthGateProps {
   needsCommanderSetup: boolean;
+  sessionNotice?: string | null;
+  onClearNotice?: () => void;
   onPortalAuthSuccess: (token: string) => void;
-  onFirebaseAuthSuccess: (idToken: string) => void;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({
   needsCommanderSetup,
+  sessionNotice,
+  onClearNotice,
   onPortalAuthSuccess,
-  onFirebaseAuthSuccess,
 }) => {
   const [mode, setMode] = useState<'login' | 'claim'>(
     needsCommanderSetup ? 'claim' : 'login'
@@ -32,6 +32,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const handlePortalLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    onClearNotice?.();
     setLoading(true);
     try {
       const data = await apiFetch<{ token: string }>(
@@ -53,6 +54,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
   const handleClaimCommander = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    onClearNotice?.();
     setLoading(true);
     try {
       const data = await apiFetch<{ token: string }>(
@@ -78,63 +80,50 @@ export const AuthGate: React.FC<AuthGateProps> = ({
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    setLoading(true);
-    try {
-      const result = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await result.user.getIdToken();
-      onFirebaseAuthSuccess(idToken);
-    } catch (err: any) {
-      setError(err.message || 'Google Sign-In failed');
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="min-h-screen seagull-camo-canvas flex items-center justify-center p-4 lg:p-8">
-      <div className="w-full max-w-5xl seagull-camo-surface border border-blue-200 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch shadow-md">
+      <div className="w-full max-w-5xl seagull-camo-surface border border-[#5D6BB4]/35 rounded-2xl overflow-hidden grid grid-cols-1 lg:grid-cols-12 items-stretch shadow-md">
         {/* Left Visual & Identity Panel */}
-        <div className="lg:col-span-6 relative bg-[#071A3C] text-white flex flex-col justify-between p-8 lg:p-10 min-h-[340px] overflow-hidden">
+        <div className="lg:col-span-6 relative bg-[#1D2230] text-white flex flex-col justify-between p-8 lg:p-10 min-h-[340px] overflow-hidden">
           <img
-            src="/assets/aistudio/Screenshot_2026-12-01_220449_898a7c57.png"
-            alt="SEAGULL Geometric Blue Command Backdrop"
+            src="/assets/aistudio/IMG-20261003-WA0036_a5bd9d87.jpg"
+            alt="SEAGULL Digital Pixel Camouflage Command Backdrop"
             className="absolute inset-0 w-full h-full object-cover opacity-85"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#061530]/95 via-[#09214D]/55 to-[#061530]/75" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#161924]/92 via-[#2A335C]/65 to-[#161924]/78" />
 
           <div className="relative z-10 flex items-center gap-3.5">
             <img
               src="/src/assets/images/seagull_crest_emblem_1796138590465.jpg"
               alt="SEAGULL Emblem"
               referrerPolicy="no-referrer"
-              className="w-12 h-12 rounded-xl object-cover bg-white p-0.5 border border-blue-200/40"
+              className="w-12 h-12 rounded-xl object-cover bg-white p-0.5 border border-[#DCE4F4]/50"
             />
             <div>
               <span className="text-2xl font-bold tracking-tight font-display block leading-none">
                 SEAGULL
               </span>
-              <span className="text-xs text-blue-200 mt-1 block">
-                Squad Budget & Command Portal
+              <span className="text-xs text-[#DCE4F4] mt-1 block">
+                Squad Budget &amp; Command Portal
               </span>
             </div>
           </div>
 
           <div className="relative z-10 mt-10 space-y-5">
             <h1 className="text-2xl lg:text-3xl font-semibold leading-tight text-balance">
-              Real-time squad budget oversight and personnel command.
+              Real-time squad oversight and personnel command.
             </h1>
-            <p className="text-sm text-blue-100/95 leading-relaxed max-w-md">
-              Monitor rolling 3-month MVR allocations, review expense requests with receipt verification, and maintain personnel logbooks.
+            <p className="text-sm text-[#DCE4F4] leading-relaxed max-w-md">
+              Monitor authorized squad totals, verify receipt documentation, and maintain personnel records and duty schedules.
             </p>
-            <div className="pt-4 border-t border-white/15 grid grid-cols-2 gap-4 text-xs text-blue-100">
+            <div className="pt-4 border-t border-white/20 grid grid-cols-2 gap-4 text-xs text-[#DCE4F4]">
               <div>
                 <p className="font-semibold text-white">PostgreSQL Ledger</p>
-                <p className="text-blue-200/80 mt-0.5">Live budget & expense sync</p>
+                <p className="text-[#DCE4F4]/80 mt-0.5">Live receipt &amp; total sync</p>
               </div>
               <div>
                 <p className="font-semibold text-white">Role-Based Access</p>
-                <p className="text-blue-200/80 mt-0.5">Dedicated member credentials</p>
+                <p className="text-[#DCE4F4]/80 mt-0.5">Dedicated member credentials</p>
               </div>
             </div>
           </div>
@@ -144,7 +133,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
         <div className="lg:col-span-6 p-8 lg:p-10 flex flex-col justify-center seagull-camo-surface">
           <div className="max-w-md w-full mx-auto">
             {needsCommanderSetup && (
-              <div className="mb-6 flex items-center gap-1 p-1 bg-blue-50 border border-blue-100 rounded-lg">
+              <div className="mb-6 flex items-center gap-1 p-1 bg-[#E5ECFA] border border-[#5D6BB4]/30 rounded-lg">
                 <button
                   type="button"
                   onClick={() => {
@@ -153,7 +142,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   }}
                   className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     mode === 'claim'
-                      ? 'bg-white text-[#0F294D] shadow-sm'
+                      ? 'bg-white text-[#262A34] shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -167,7 +156,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                   }}
                   className={`flex-1 py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
                     mode === 'login'
-                      ? 'bg-white text-[#0F294D] shadow-sm'
+                      ? 'bg-white text-[#262A34] shadow-sm'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -176,16 +165,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               </div>
             )}
 
-            <h2 className="text-xl font-semibold text-slate-900">
+            <h2 className="text-xl font-semibold text-[#262A34]">
               {mode === 'claim'
                 ? 'First-Run Commander Setup'
                 : 'Sign in to SEAGULL'}
             </h2>
-            <p className="text-sm text-slate-500 mt-1">
+            <p className="text-sm text-slate-600 mt-1">
               {mode === 'claim'
-                ? 'Create the initial Commander login credentials to activate the squad portal, or continue with Google.'
-                : 'Enter your assigned Squad Login ID and Password, or authenticate with Google.'}
+                ? 'Create the initial Commander login credentials to activate the squad portal.'
+                : 'Enter your assigned Squad Portal Login ID and Password.'}
             </p>
+
+            {sessionNotice && !error && (
+              <div className="mt-4 p-3 rounded-lg bg-[#E9EFFA] border border-[#5D6BB4]/35 text-[#384375] text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#384375]" />
+                <span>{sessionNotice}</span>
+              </div>
+            )}
 
             {error && (
               <div className="mt-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs flex items-start gap-2">
@@ -207,7 +203,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={claimName}
                       onChange={(e) => setClaimName(e.target.value)}
                       placeholder="Alex Mercer"
-                      className="w-full px-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full px-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                     />
                   </div>
                   <div>
@@ -220,7 +216,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={claimRank}
                       onChange={(e) => setClaimRank(e.target.value)}
                       placeholder="Commander"
-                      className="w-full px-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full px-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                     />
                   </div>
                 </div>
@@ -236,7 +232,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={claimServiceNum}
                       onChange={(e) => setClaimServiceNum(e.target.value)}
                       placeholder="SG-1001"
-                      className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full px-3 py-2 text-sm font-mono bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                     />
                   </div>
                   <div>
@@ -249,7 +245,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={claimLoginId}
                       onChange={(e) => setClaimLoginId(e.target.value)}
                       placeholder="cmdr.mercer"
-                      className="w-full px-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full px-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                     />
                   </div>
                 </div>
@@ -265,27 +261,27 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                     value={claimPassword}
                     onChange={(e) => setClaimPassword(e.target.value)}
                     placeholder="Create a secure password"
-                    className="w-full px-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Email (optional, for Google Sign-In linking)
+                    Email (optional)
                   </label>
                   <input
                     type="email"
                     value={claimEmail}
                     onChange={(e) => setClaimEmail(e.target.value)}
                     placeholder="commander@squad.org"
-                    className="w-full px-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                    className="w-full px-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 px-4 bg-[#1D4ED8] hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 bg-[#384375] hover:bg-[#2A335C] disabled:opacity-60 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <Shield className="w-4 h-4" />
                   <span>{loading ? 'Initializing Portal...' : 'Claim Commander & Enter'}</span>
@@ -305,7 +301,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={loginId}
                       onChange={(e) => setLoginId(e.target.value)}
                       placeholder="e.g. evance.sg"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                     />
                   </div>
                 </div>
@@ -322,7 +318,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Enter your portal password"
-                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+                      className="w-full pl-9 pr-3 py-2.5 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
                     />
                   </div>
                 </div>
@@ -330,7 +326,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-2.5 px-4 bg-[#1D4ED8] hover:bg-blue-800 disabled:opacity-60 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 bg-[#384375] hover:bg-[#2A335C] disabled:opacity-60 text-white text-sm font-medium rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <KeyRound className="w-4 h-4" />
                   <span>{loading ? 'Verifying...' : 'Sign In with Portal ID'}</span>
@@ -338,39 +334,6 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 </button>
               </form>
             )}
-
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-200" />
-              <span className="text-xs text-slate-400">or</span>
-              <div className="h-px flex-1 bg-slate-200" />
-            </div>
-
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              disabled={loading}
-              className="w-full py-2.5 px-4 bg-white hover:bg-blue-50/60 border border-slate-300 text-slate-800 text-sm font-medium rounded-lg flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                />
-              </svg>
-              <span>Continue with Google</span>
-            </button>
           </div>
         </div>
       </div>

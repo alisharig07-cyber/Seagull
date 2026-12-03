@@ -18,9 +18,11 @@ import {
 } from 'lucide-react';
 import {
   canManageStaff,
+  canViewStaffLeave,
+  canViewStaffLogs,
   DESIGNATIONS,
   ExpenseDTO,
-  MEMBER_STATUSES,
+  isBudgetOfficer,
   SquadMemberDTO,
   STAFF_LOG_TYPES,
   StaffLogDTO,
@@ -124,7 +126,6 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
   const [editDesignation, setEditDesignation] = useState('Member');
   const [editLoginId, setEditLoginId] = useState('');
   const [editEmail, setEditEmail] = useState('');
-  const [editStatus, setEditStatus] = useState('Active');
   const [editAvatar, setEditAvatar] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -146,8 +147,11 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
   const [logError, setLogError] = useState<string | null>(null);
   const [deletingLogId, setDeletingLogId] = useState<number | null>(null);
 
-  // Commander, Deputy Commander, and Team Leader can manage staff & add staff log entries
+  // Commander, Deputy Commander, and Team Leader can manage staff, leave statuses, & view/edit staff logs
   const canEditStaff = canManageStaff(currentDesignation);
+  const canSeeStaffLogs = canViewStaffLogs(currentDesignation);
+  const canSeeLeave = canViewStaffLeave(currentDesignation);
+  const userIsBudgetOfficer = isBudgetOfficer(currentDesignation);
 
   const selectedMember =
     selectedMemberId !== null
@@ -220,7 +224,6 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
     setEditDesignation(member.designation);
     setEditLoginId(member.loginId);
     setEditEmail(member.email || '');
-    setEditStatus(member.status);
     setEditAvatar(member.avatarImage);
     setEditError(null);
   };
@@ -238,7 +241,6 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
         designation: editDesignation,
         loginId: editLoginId,
         email: editEmail.trim() || null,
-        status: editStatus,
         avatarImage: editAvatar,
       });
       setEditTarget(null);
@@ -359,7 +361,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Toolbar: Search Bar + Add Member + Staff Logs + PDF Export */}
-      <div className="seagull-camo-surface border border-blue-200 rounded-xl p-5 space-y-4 shadow-xs">
+      <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-5 space-y-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="relative flex-1 min-w-[240px] max-w-md">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -369,7 +371,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search team members by name..."
               aria-label="Search team members by name"
-              className="w-full pl-10 pr-4 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
+              className="w-full pl-10 pr-4 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#384375]/20 focus:border-[#384375]"
             />
           </div>
 
@@ -380,11 +382,21 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
 
             <button
               type="button"
-              onClick={() => exportAllStaffAndLogsPdf(members, staffLogs)}
-              className="px-3.5 py-2 text-xs font-medium text-[#0F294D] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() =>
+                exportAllStaffAndLogsPdf(
+                  members,
+                  canSeeStaffLogs ? staffLogs : [],
+                  canSeeLeave,
+                  canSeeStaffLogs,
+                  userIsBudgetOfficer
+                )
+              }
+              className="px-3.5 py-2 text-xs font-medium text-[#262A34] bg-[#E9EFFA] border border-[#5D6BB4]/35 hover:bg-[#DCE4F4] rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" />
-              <span>Export Roster &amp; Logs PDF</span>
+              <FileText className="w-3.5 h-3.5 text-[#384375]" />
+              <span>
+                {canSeeStaffLogs ? 'Export Roster & Logs PDF' : 'Export Roster PDF'}
+              </span>
             </button>
 
             {canEditStaff && (
@@ -393,7 +405,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                   type="button"
                   onClick={() => openAddStaffLogModal()}
                   disabled={members.length === 0}
-                  className="px-3.5 py-2 bg-white hover:bg-blue-50 text-[#1D4ED8] border border-blue-300 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-2 bg-white hover:bg-[#E9EFFA] text-[#384375] border border-[#5D6BB4]/45 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <ClipboardList className="w-4 h-4" />
                   <span>Add Staff Log</span>
@@ -405,7 +417,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                     setAvatarImage(null);
                     setShowAddModal(true);
                   }}
-                  className="px-4 py-2 bg-[#1D4ED8] hover:bg-blue-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-4 py-2 bg-[#384375] hover:bg-[#2A335C] text-white text-xs font-medium rounded-lg inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <UserPlus className="w-4 h-4" />
                   <span>Add Squad Member</span>
@@ -416,7 +428,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
         </div>
 
         {/* Designation Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-white/70 border border-blue-200/70 rounded-lg">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-white/75 border border-[#5D6BB4]/30 rounded-lg">
           {['All', ...DESIGNATIONS].map((role) => (
             <button
               key={role}
@@ -424,8 +436,8 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
               onClick={() => setDesignationFilter(role)}
               className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 designationFilter === role
-                  ? 'bg-[#1D4ED8] text-white shadow-sm'
-                  : 'text-slate-700 hover:bg-white/80 hover:text-[#0F294D]'
+                  ? 'bg-[#384375] text-white shadow-sm'
+                  : 'text-slate-700 hover:bg-white hover:text-[#262A34]'
               }`}
             >
               {role}
@@ -458,13 +470,13 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                 tabIndex={0}
                 onClick={() => {
                   setSelectedMemberId(member.id);
-                  setDetailTab('logs');
+                  setDetailTab(canSeeStaffLogs ? 'logs' : 'expenses');
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
                     setSelectedMemberId(member.id);
-                    setDetailTab('logs');
+                    setDetailTab(canSeeStaffLogs ? 'logs' : 'expenses');
                   }
                 }}
                 className="seagull-camo-surface border border-blue-200 hover:border-blue-500 rounded-xl p-5 flex flex-col justify-between transition-colors cursor-pointer group focus:outline-none focus:ring-2 focus:ring-blue-600/30 shadow-xs"
@@ -508,25 +520,20 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500">Status</span>
-                      <span className="font-medium text-slate-700">
-                        {member.status}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2">
                       <span className="text-slate-500">Portal Login ID</span>
                       <span className="font-mono text-slate-800">
                         {member.loginId}
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-500">Staff Logs</span>
-                      <span className="font-mono text-blue-700 font-medium">
-                        {memberLogCount} {memberLogCount === 1 ? 'entry' : 'entries'}
-                      </span>
-                    </div>
+                    {canSeeStaffLogs && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500">Staff Logs</span>
+                        <span className="font-mono text-blue-700 font-medium">
+                          {memberLogCount} {memberLogCount === 1 ? 'entry' : 'entries'}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-slate-500">Credentials</span>
@@ -547,12 +554,14 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <span className="text-slate-500">Approved Spend</span>
-                      <span className="font-mono tabular-nums font-semibold text-[#0F294D]">
-                        {formatCurrency(member.totalApprovedCents)}
-                      </span>
-                    </div>
+                    {userIsBudgetOfficer && (
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="text-slate-500">Approved Spend</span>
+                        <span className="font-mono tabular-nums font-semibold text-[#262A34]">
+                          {formatCurrency(member.totalApprovedCents)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -616,14 +625,14 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
             className="bg-white border border-slate-200 rounded-2xl w-full max-w-3xl overflow-hidden shadow-xl my-8"
             onClick={(e) => e.stopPropagation()}
           >
-            {/* Geometric Blue Header Strip */}
-            <div className="relative bg-[#071A3C] text-white px-6 py-5 overflow-hidden">
+            {/* Digital Pixel Camo Header Strip */}
+            <div className="relative bg-[#1D2230] text-white px-6 py-5 overflow-hidden">
               <img
-                src="/assets/aistudio/Screenshot_2026-12-01_220449_898a7c57.png"
+                src="/assets/aistudio/IMG-20261003-WA0036_a5bd9d87.jpg"
                 alt="Staff dossier banner"
                 className="absolute inset-0 w-full h-full object-cover opacity-70"
               />
-              <div className="absolute inset-0 bg-gradient-to-r from-[#061530]/92 via-[#09214D]/80 to-[#061530]/88" />
+              <div className="absolute inset-0 bg-gradient-to-r from-[#171B26]/92 via-[#2A335C]/78 to-[#171B26]/86" />
               <div className="relative z-10 flex items-start justify-between gap-4">
                 <div className="flex items-center gap-4 min-w-0">
                   {selectedMember.avatarImage ? (
@@ -641,17 +650,16 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                     <h3 className="text-xl font-bold font-display text-white truncate">
                       {selectedMember.rank} {selectedMember.name}
                     </h3>
-                    <p className="text-xs text-blue-100 mt-0.5">
+                    <p className="text-xs text-[#DCE4F4] mt-0.5">
                       {selectedMember.designation} ·{' '}
-                      <span className="font-mono">{selectedMember.serviceNumber}</span>{' '}
-                      · Status: {selectedMember.status}
+                      <span className="font-mono">{selectedMember.serviceNumber}</span>
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setSelectedMemberId(null)}
-                  className="p-1.5 text-blue-100 hover:text-white rounded-lg cursor-pointer"
+                  className="p-1.5 text-[#DCE4F4] hover:text-white rounded-lg cursor-pointer"
                   aria-label="Close staff profile"
                 >
                   <X className="w-5 h-5" />
@@ -660,8 +668,12 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
             </div>
 
             <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto">
-              {/* Key Info Grid + Action Buttons */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs">
+              {/* Key Info Grid */}
+              <div
+                className={`grid grid-cols-2 ${
+                  userIsBudgetOfficer ? 'sm:grid-cols-4' : 'sm:grid-cols-2'
+                } gap-3 bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs items-center`}
+              >
                 <div>
                   <span className="text-slate-500 block">Portal Login ID</span>
                   <span className="font-mono font-semibold text-slate-900 mt-0.5 block">
@@ -674,47 +686,61 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                     {selectedMember.email || 'Not linked'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-slate-500 block">Approved Spend</span>
-                  <span className="font-mono tabular-nums font-semibold text-[#0F294D] mt-0.5 block">
-                    {formatCurrency(selectedMember.totalApprovedCents)}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-slate-500 block">Pending Requests</span>
-                  <span className="font-mono tabular-nums font-semibold text-blue-700 mt-0.5 block">
-                    {selectedMember.pendingCount}
-                  </span>
-                </div>
+                {userIsBudgetOfficer && (
+                  <>
+                    <div>
+                      <span className="text-slate-500 block">Approved Spend</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#262A34] mt-0.5 block">
+                        {formatCurrency(selectedMember.totalApprovedCents)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-500 block">Pending Requests</span>
+                      <span className="font-mono tabular-nums font-semibold text-[#384375] mt-0.5 block">
+                        {selectedMember.pendingCount}
+                      </span>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
-                  <button
-                    type="button"
-                    onClick={() => setDetailTab('logs')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
-                      detailTab === 'logs'
-                        ? 'bg-white text-[#0F294D] shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <BookOpen className="w-3.5 h-3.5" />
-                    <span>Staff Logs ({selectedMemberLogs.length})</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDetailTab('expenses')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
-                      detailTab === 'expenses'
-                        ? 'bg-white text-[#0F294D] shadow-sm'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <ClipboardList className="w-3.5 h-3.5" />
-                    <span>Expense Logs ({selectedMemberExpenses.length})</span>
-                  </button>
-                </div>
+                {canSeeStaffLogs || userIsBudgetOfficer ? (
+                  <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+                    {canSeeStaffLogs && (
+                      <button
+                        type="button"
+                        onClick={() => setDetailTab('logs')}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
+                          detailTab === 'logs'
+                            ? 'bg-white text-[#262A34] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>Staff Logs ({selectedMemberLogs.length})</span>
+                      </button>
+                    )}
+                    {userIsBudgetOfficer && (
+                      <button
+                        type="button"
+                        onClick={() => setDetailTab('expenses')}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md inline-flex items-center gap-1.5 cursor-pointer ${
+                          detailTab === 'expenses' || !canSeeStaffLogs
+                            ? 'bg-white text-[#262A34] shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        <ClipboardList className="w-3.5 h-3.5" />
+                        <span>Expense Logs ({selectedMemberExpenses.length})</span>
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-xs font-medium text-slate-500">
+                    Squad Personnel Dossier
+                  </div>
+                )}
 
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -722,13 +748,16 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                     onClick={() =>
                       exportStaffMemberDetailPdf(
                         selectedMember,
-                        selectedMemberLogs,
-                        selectedMemberExpenses
+                        canSeeStaffLogs ? selectedMemberLogs : [],
+                        userIsBudgetOfficer ? selectedMemberExpenses : [],
+                        canSeeLeave,
+                        canSeeStaffLogs,
+                        userIsBudgetOfficer
                       )
                     }
-                    className="px-3 py-1.5 text-xs font-medium text-[#0F294D] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium text-[#262A34] bg-[#E9EFFA] border border-[#5D6BB4]/35 hover:bg-[#DCE4F4] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    <FileText className="w-3.5 h-3.5 text-[#384375]" />
                     <span>Export PDF</span>
                   </button>
 
@@ -745,7 +774,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openAddStaffLogModal(selectedMember.id)}
-                        className="px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                        className="px-3 py-1.5 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add Staff Log Entry</span>
@@ -755,7 +784,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                 </div>
               </div>
 
-              {detailTab === 'logs' ? (
+              {canSeeStaffLogs && (detailTab === 'logs' || !userIsBudgetOfficer) ? (
                 selectedMemberLogs.length === 0 ? (
                   <div className="border border-dashed border-slate-200 rounded-xl p-8 text-center">
                     <BookOpen className="w-7 h-7 text-blue-300 mx-auto" />
@@ -833,7 +862,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                     ))}
                   </div>
                 )
-              ) : selectedMemberExpenses.length === 0 ? (
+              ) : !userIsBudgetOfficer ? null : selectedMemberExpenses.length === 0 ? (
                 <div className="border border-dashed border-slate-200 rounded-xl p-8 text-center">
                   <p className="text-sm font-medium text-slate-700">
                     No expense submissions on record
@@ -1192,7 +1221,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Email (optional, for Google Sign-In linking)
+                  Email (optional)
                 </label>
                 <input
                   type="email"
@@ -1234,7 +1263,7 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                   Edit Squad Member
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Update profile photo, rank, service number, designation, or status.
+                  Update profile photo, rank, service number, designation, or login details.
                 </p>
               </div>
               <button
@@ -1379,32 +1408,15 @@ export const StaffRosterView: React.FC<StaffRosterViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    Status
+                    Email (optional)
                   </label>
-                  <select
-                    value={editStatus}
-                    onChange={(e) => setEditStatus(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:border-blue-600"
-                  >
-                    {MEMBER_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
+                  <input
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                  />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Email (optional)
-                </label>
-                <input
-                  type="email"
-                  value={editEmail}
-                  onChange={(e) => setEditEmail(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
-                />
               </div>
 
               <div className="pt-3 flex items-center justify-end gap-3">

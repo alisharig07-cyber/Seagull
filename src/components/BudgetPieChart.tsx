@@ -1,21 +1,23 @@
 import React, { useState } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
 import { BudgetCategorySlice } from '../shared/types';
 import { formatCurrency } from '../lib/api';
 
 interface BudgetPieChartProps {
   slices: BudgetCategorySlice[];
   windowLabel: string;
-  totalSpentCents: number;
   totalAllocatedCents: number;
+  canManageBudget?: boolean;
+  onManageBudget?: () => void;
 }
 
-const BLUE_PALETTE = [
-  '#0F294D', // Deep Command Navy
-  '#1D4ED8', // Royal Blue
-  '#2563EB', // Cobalt Blue
-  '#3B82F6', // Sky Blue
-  '#60A5FA', // Ice Blue
-  '#93C5FD', // Pale Azure
+const DIGITAL_CAMO_PALETTE = [
+  '#384375', // Deep Tactical Indigo
+  '#5D6BB4', // Digital Cobalt Periwinkle
+  '#262A34', // Obsidian Charcoal
+  '#7D8BCE', // Soft Periwinkle
+  '#A5B3E3', // Ice Periwinkle
+  '#DCE4F4', // Pale Frost Blue
 ];
 
 function polarToCartesian(
@@ -63,20 +65,32 @@ function describePieSlice(
 export const BudgetPieChart: React.FC<BudgetPieChartProps> = ({
   slices,
   windowLabel,
-  totalSpentCents,
   totalAllocatedCents,
+  canManageBudget = false,
+  onManageBudget,
 }) => {
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const usesSpentBasis = totalSpentCents > 0;
-  const totalValue = usesSpentBasis
-    ? slices.reduce((sum, s) => sum + s.spentCents, 0)
-    : slices.reduce((sum, s) => sum + s.allocatedCents, 0);
+  const totalAllocated = slices.reduce((sum, s) => sum + s.allocatedCents, 0);
+  const totalSpent = slices.reduce((sum, s) => sum + s.spentCents, 0);
+  const effectiveMode: 'allocated' | 'spent' | 'empty' =
+    totalAllocated > 0 ? 'allocated' : totalSpent > 0 ? 'spent' : 'empty';
+  const totalValue =
+    effectiveMode === 'allocated'
+      ? totalAllocated
+      : effectiveMode === 'spent'
+      ? totalSpent
+      : 0;
 
   let currentAngle = 0;
   const computedSlices = slices.map((slice, idx) => {
-    const val = usesSpentBasis ? slice.spentCents : slice.allocatedCents;
+    const val =
+      effectiveMode === 'spent' ? slice.spentCents : slice.allocatedCents;
     const ratio = totalValue > 0 ? val / totalValue : 0;
+    const displayShare =
+      effectiveMode === 'allocated'
+        ? slice.sharePercent
+        : Number((ratio * 100).toFixed(1));
     const sweep = ratio * 360;
     const startAngle = currentAngle;
     const endAngle = currentAngle + sweep;
@@ -84,9 +98,10 @@ export const BudgetPieChart: React.FC<BudgetPieChartProps> = ({
     return {
       ...slice,
       value: val,
+      displayShare,
       startAngle,
       endAngle,
-      color: BLUE_PALETTE[idx % BLUE_PALETTE.length],
+      color: DIGITAL_CAMO_PALETTE[idx % DIGITAL_CAMO_PALETTE.length],
     };
   });
 
@@ -94,34 +109,62 @@ export const BudgetPieChart: React.FC<BudgetPieChartProps> = ({
     hoveredIdx !== null ? computedSlices[hoveredIdx] ?? null : null;
 
   return (
-    <div className="seagull-camo-surface border border-blue-200 rounded-xl p-6 shadow-xs">
-      <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-blue-200/70">
+    <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-6 shadow-xs">
+      <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-[#5D6BB4]/25">
         <div>
-          <p className="text-xs font-medium text-blue-700 tracking-wide">
+          <p className="text-xs font-medium text-[#384375] tracking-wide">
             Rolling 3-Month Budget Distribution
           </p>
-          <h3 className="text-lg font-semibold text-slate-900 mt-0.5">
+          <h3 className="text-lg font-semibold text-[#262A34] mt-0.5">
             Squad Budget Pie Chart ({windowLabel})
           </h3>
         </div>
-        <div className="text-right">
-          <p className="text-xs text-slate-500">
-            {usesSpentBasis ? 'Approved 3-Mo Spend' : '3-Mo Allocated Cap'}
-          </p>
-          <p className="text-lg font-semibold font-mono tabular-nums text-[#0F294D]">
-            {formatCurrency(usesSpentBasis ? totalSpentCents : totalAllocatedCents)}
-          </p>
+        <div className="flex items-center gap-3">
+          {canManageBudget && onManageBudget && (
+            <button
+              type="button"
+              onClick={onManageBudget}
+              className="px-3 py-1.5 text-xs font-medium text-[#262A34] bg-white/95 hover:bg-white border border-[#5D6BB4]/35 rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[#384375]" />
+              <span>{totalAllocatedCents > 0 ? 'Edit Budget' : 'Add Budget'}</span>
+            </button>
+          )}
+          <div className="text-right">
+            <p className="text-xs text-slate-600">
+              {effectiveMode === 'spent' ? '3-Mo Approved Spend' : '3-Mo Squad Budget'}
+            </p>
+            <p className="text-lg font-semibold font-mono tabular-nums text-[#262A34]">
+              {formatCurrency(
+                effectiveMode === 'spent' ? totalSpent : totalAllocatedCents
+              )}
+            </p>
+          </div>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-6 items-center">
         <div className="lg:col-span-5 flex flex-col items-center justify-center">
-          {totalValue <= 0 ? (
-            <div className="w-56 h-56 rounded-full border-2 border-dashed border-blue-200 bg-blue-50/40 flex flex-col items-center justify-center text-center p-6">
-              <p className="text-sm font-medium text-slate-700">No 3-Month Data</p>
-              <p className="text-xs text-slate-500 mt-1">
-                Submit or approve expenses in the last 3 months to visualize category shares.
+          {effectiveMode === 'empty' ? (
+            <div className="w-56 h-56 rounded-full border-2 border-dashed border-[#5D6BB4]/50 bg-white/75 flex flex-col items-center justify-center text-center p-6">
+              <p className="text-base font-semibold font-mono tabular-nums text-[#262A34]">
+                {formatCurrency(0)}
               </p>
+              <p className="text-xs font-medium text-slate-700 mt-1">
+                No Budget Added Yet
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Add Event or SORC Budget amounts or approve receipts to update this pie chart.
+              </p>
+              {canManageBudget && onManageBudget && (
+                <button
+                  type="button"
+                  onClick={onManageBudget}
+                  className="mt-2.5 px-3 py-1.5 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg cursor-pointer"
+                >
+                  Add Budget Amount
+                </button>
+              )}
             </div>
           ) : (
             <div className="relative w-60 h-60">
@@ -174,19 +217,23 @@ export const BudgetPieChart: React.FC<BudgetPieChartProps> = ({
           )}
 
           <div className="mt-3 min-h-[38px] text-center">
-            {activeSlice ? (
+            {activeSlice && totalValue > 0 ? (
               <div className="text-xs text-slate-700">
-                <span className="font-semibold text-[#0F294D]">
+                <span className="font-semibold text-[#262A34]">
                   {activeSlice.category}
                 </span>
                 <span className="mx-1.5 text-slate-300">·</span>
                 <span className="font-mono tabular-nums font-medium">
-                  {formatCurrency(activeSlice.value)} ({activeSlice.sharePercent}%)
+                  {formatCurrency(activeSlice.value)} ({activeSlice.displayShare}%)
                 </span>
               </div>
             ) : (
               <p className="text-xs text-slate-500">
-                Hover a pie slice to inspect 3-month category spend
+                {effectiveMode === 'allocated'
+                  ? 'Hover a pie slice to inspect 3-month category allocation'
+                  : effectiveMode === 'spent'
+                  ? 'Showing approved spend distribution across categories'
+                  : 'Chart updates automatically when receipts or budgets are approved'}
               </p>
             )}
           </div>
@@ -210,8 +257,8 @@ export const BudgetPieChart: React.FC<BudgetPieChartProps> = ({
                 onMouseLeave={() => setHoveredIdx(null)}
                 className={`p-3 rounded-lg border transition-colors cursor-pointer ${
                   isHovered
-                    ? 'bg-white border-blue-400'
-                    : 'bg-white/75 border-blue-200/80 hover:border-blue-300'
+                    ? 'bg-white border-[#384375]'
+                    : 'bg-white/80 border-[#5D6BB4]/30 hover:border-[#5D6BB4]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-3">
@@ -220,28 +267,33 @@ export const BudgetPieChart: React.FC<BudgetPieChartProps> = ({
                       className="w-3 h-3 rounded-sm shrink-0"
                       style={{ backgroundColor: slice.color }}
                     />
-                    <span className="text-sm font-medium text-slate-900 truncate">
+                    <span className="text-sm font-medium text-[#262A34] truncate">
                       {slice.category}
                     </span>
-                    <span className="text-xs font-mono tabular-nums text-blue-700">
-                      {slice.sharePercent}%
+                    <span className="text-xs font-mono tabular-nums text-[#384375]">
+                      {slice.displayShare}%
                     </span>
                   </div>
                   <div className="text-right font-mono tabular-nums text-xs">
-                    <span className="font-semibold text-slate-900">
-                      {formatCurrency(slice.spentCents)}
-                    </span>
-                    <span className="text-slate-400 mx-1">/</span>
-                    <span className="text-slate-600">
+                    <span className="font-semibold text-[#262A34]">
                       {formatCurrency(slice.allocatedCents)}
                     </span>
                   </div>
                 </div>
-                <div className="mt-2 h-1.5 w-full bg-slate-200 rounded-full overflow-hidden">
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 font-mono tabular-nums">
+                  <span>Spent: {formatCurrency(slice.spentCents)}</span>
+                  <span>
+                    Remaining:{' '}
+                    {formatCurrency(
+                      Math.max(0, slice.allocatedCents - slice.spentCents)
+                    )}
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full bg-[#DCE4F4] rounded-full overflow-hidden">
                   <div
                     className="h-full rounded-full transition-all duration-300"
                     style={{
-                      width: `${utilization}%`,
+                      width: `${slice.allocatedCents > 0 ? utilization : 0}%`,
                       backgroundColor: slice.color,
                     }}
                   />

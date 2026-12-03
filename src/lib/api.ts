@@ -1,3 +1,13 @@
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 export async function apiFetch<T>(
   url: string,
   token: string | null,
@@ -34,7 +44,10 @@ export async function apiFetch<T>(
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error(data.error || `Request failed (${res.status})`);
+        throw new ApiError(
+          data.error || `Request failed (${res.status})`,
+          res.status
+        );
       }
       return data as T;
     } catch (err) {

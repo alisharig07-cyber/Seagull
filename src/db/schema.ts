@@ -35,6 +35,8 @@ export const budgetAllocations = pgTable('budget_allocations', {
   id: serial('id').primaryKey(),
   category: text('category').notNull().unique(),
   threeMonthBudgetCents: integer('three_month_budget_cents').notNull(),
+  monthlyBudgetCents: integer('monthly_budget_cents').notNull().default(0),
+  allTimeBudgetCents: integer('all_time_budget_cents').notNull().default(0),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
@@ -145,9 +147,41 @@ export const regulations = pgTable('regulations', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+export const budgetContributions = pgTable('budget_contributions', {
+  id: serial('id').primaryKey(),
+  memberId: integer('member_id')
+    .references(() => squadMembers.id, { onDelete: 'cascade' })
+    .notNull(),
+  category: text('category').notNull(),
+  amountCents: integer('amount_cents').notNull(),
+  contributionDate: text('contribution_date').notNull(),
+  note: text('note').notNull().default(''),
+  receiptImage: text('receipt_image'),
+  status: text('status').notNull().default('Approved'),
+  appliedToBudget: boolean('applied_to_budget').notNull().default(true),
+  recordedById: integer('recorded_by_id').references(() => squadMembers.id, {
+    onDelete: 'set null',
+  }),
+  reviewerId: integer('reviewer_id').references(() => squadMembers.id, {
+    onDelete: 'set null',
+  }),
+  reviewNote: text('review_note'),
+  reviewedAt: timestamp('reviewed_at'),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const squadMembersRelations = relations(squadMembers, ({ many }) => ({
   expenses: many(expenses, { relationName: 'memberExpenses' }),
   reviewedExpenses: many(expenses, { relationName: 'reviewedExpenses' }),
+  budgetContributions: many(budgetContributions, {
+    relationName: 'memberBudgetContributions',
+  }),
+  recordedBudgetContributions: many(budgetContributions, {
+    relationName: 'recordedBudgetContributions',
+  }),
+  reviewedBudgetContributions: many(budgetContributions, {
+    relationName: 'reviewedBudgetContributions',
+  }),
   coordinatedEvents: many(squadEvents),
   staffLogs: many(staffLogs, { relationName: 'memberStaffLogs' }),
   authoredStaffLogs: many(staffLogs, { relationName: 'authoredStaffLogs' }),
@@ -209,3 +243,24 @@ export const regulationsRelations = relations(regulations, ({ one }) => ({
     references: [squadMembers.id],
   }),
 }));
+
+export const budgetContributionsRelations = relations(
+  budgetContributions,
+  ({ one }) => ({
+    member: one(squadMembers, {
+      fields: [budgetContributions.memberId],
+      references: [squadMembers.id],
+      relationName: 'memberBudgetContributions',
+    }),
+    recordedBy: one(squadMembers, {
+      fields: [budgetContributions.recordedById],
+      references: [squadMembers.id],
+      relationName: 'recordedBudgetContributions',
+    }),
+    reviewer: one(squadMembers, {
+      fields: [budgetContributions.reviewerId],
+      references: [squadMembers.id],
+      relationName: 'reviewedBudgetContributions',
+    }),
+  })
+);

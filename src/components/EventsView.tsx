@@ -14,10 +14,12 @@ import {
   Plus,
   Search,
   Trash2,
+  Wallet,
   X,
   AlertCircle,
 } from 'lucide-react';
 import {
+  canManageBudgets,
   canManageEvents,
   EventReviewReportDTO,
   SquadEventDTO,
@@ -56,6 +58,10 @@ interface EventsViewProps {
       priority?: string;
     }
   ) => Promise<void>;
+  onUpdateEventBudget?: (
+    id: number,
+    estimatedBudgetMvr: number
+  ) => Promise<void>;
   onDeleteEvent: (id: number) => Promise<void>;
   onCreateReview: (payload: {
     eventId: number | null;
@@ -90,6 +96,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
   currentDesignation,
   onCreateEvent,
   onEditEvent,
+  onUpdateEventBudget,
   onDeleteEvent,
   onCreateReview,
   onEditReview,
@@ -103,7 +110,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
   const [eventTime, setEventTime] = useState('09:00');
   const [location, setLocation] = useState('');
   const [coordinatorId, setCoordinatorId] = useState<string>('');
-  const [estimatedBudgetMvr, setEstimatedBudgetMvr] = useState('2500');
+  const [estimatedBudgetMvr, setEstimatedBudgetMvr] = useState('0');
   const [priority, setPriority] = useState('Standard');
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -118,6 +125,12 @@ export const EventsView: React.FC<EventsViewProps> = ({
   const [editBudgetMvr, setEditBudgetMvr] = useState('0');
   const [editPriority, setEditPriority] = useState('Standard');
   const [editDescription, setEditDescription] = useState('');
+
+  // Focused Edit Event Budget modal (for Budget Officer & Budget Admins)
+  const [budgetEditTarget, setBudgetEditTarget] =
+    useState<SquadEventDTO | null>(null);
+  const [budgetEditMvr, setBudgetEditMvr] = useState('0');
+  const [budgetEditError, setBudgetEditError] = useState<string | null>(null);
 
   // Briefing Video Generator state
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
@@ -155,6 +168,8 @@ export const EventsView: React.FC<EventsViewProps> = ({
   } | null>(null);
 
   const isEventManager = canManageEvents(currentDesignation);
+  const isBudgetAdmin =
+    canManageBudgets(currentDesignation) && Boolean(onUpdateEventBudget);
 
   const filteredReviews = useMemo(() => {
     const q = reviewSearch.trim().toLowerCase();
@@ -215,11 +230,41 @@ export const EventsView: React.FC<EventsViewProps> = ({
         eventTime: editTime,
         location: editLocation,
         coordinatorId: editCoordinatorId ? Number(editCoordinatorId) : null,
-        estimatedBudgetMvr: Number(editBudgetMvr) || 0,
+        ...(isBudgetAdmin
+          ? { estimatedBudgetMvr: Number(editBudgetMvr) || 0 }
+          : {}),
         description: editDescription,
         priority: editPriority,
       });
       setEditTarget(null);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openBudgetEditModal = (ev: SquadEventDTO) => {
+    setBudgetEditTarget(ev);
+    setBudgetEditMvr(
+      String((ev.estimatedBudgetCents / 100).toFixed(2).replace(/\.00$/, ''))
+    );
+    setBudgetEditError(null);
+  };
+
+  const handleBudgetEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!budgetEditTarget || !onUpdateEventBudget) return;
+    setBudgetEditError(null);
+    const parsed = Number(budgetEditMvr);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setBudgetEditError('Please enter a valid non-negative MVR amount.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await onUpdateEventBudget(budgetEditTarget.id, parsed);
+      setBudgetEditTarget(null);
+    } catch (err: any) {
+      setBudgetEditError(err?.message || 'Failed to update event budget.');
     } finally {
       setSubmitting(false);
     }
@@ -366,10 +411,10 @@ export const EventsView: React.FC<EventsViewProps> = ({
     <div className="space-y-6">
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Left: Upcoming Squad Events */}
-        <div className="xl:col-span-7 seagull-camo-surface border border-blue-200 rounded-xl p-6 space-y-4 shadow-xs">
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-blue-200/70">
+        <div className="xl:col-span-7 seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-6 space-y-4 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#5D6BB4]/25">
             <div>
-              <h2 className="text-lg font-semibold text-slate-900">
+              <h2 className="text-lg font-semibold text-[#262A34]">
                 Upcoming Squad Events
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
@@ -380,16 +425,16 @@ export const EventsView: React.FC<EventsViewProps> = ({
               <button
                 type="button"
                 onClick={() => exportEventsPdf(events)}
-                className="px-3.5 py-2 text-xs font-medium text-[#0F294D] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3.5 py-2 text-xs font-medium text-[#262A34] bg-[#E9EFFA] border border-[#5D6BB4]/35 hover:bg-[#DCE4F4] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                <FileText className="w-3.5 h-3.5 text-[#384375]" />
                 <span>Export PDF</span>
               </button>
               {isEventManager && (
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(true)}
-                  className="px-3.5 py-2 bg-[#1D4ED8] hover:bg-blue-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                  className="px-3.5 py-2 bg-[#384375] hover:bg-[#2A335C] text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Schedule Event</span>
@@ -400,22 +445,22 @@ export const EventsView: React.FC<EventsViewProps> = ({
 
           {events.length === 0 ? (
             <div className="py-10 text-center">
-              <Calendar className="w-8 h-8 text-blue-300 mx-auto" />
+              <Calendar className="w-8 h-8 text-[#5D6BB4]/50 mx-auto" />
               <p className="text-sm font-medium text-slate-700 mt-2">
                 No upcoming events scheduled
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-[#DCE4F4]">
               {events.map((ev) => (
                 <div key={ev.id} className="py-4 first:pt-1 last:pb-0">
                   <div className="flex items-start justify-between gap-4">
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
+                      <h3 className="text-sm font-semibold text-[#262A34]">
                         {ev.title}
                       </h3>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                        <span className="font-mono tabular-nums text-blue-700 font-medium">
+                        <span className="font-mono tabular-nums text-[#384375] font-medium">
                           {ev.eventDate} · {ev.eventTime}
                         </span>
                         <span aria-hidden="true">·</span>
@@ -442,10 +487,15 @@ export const EventsView: React.FC<EventsViewProps> = ({
                         </p>
                       )}
                       <p className="text-xs text-slate-500 mt-1.5">
-                        Lead: {ev.coordinatorName || 'Unassigned'} · Est. Budget:{' '}
-                        <span className="font-mono tabular-nums font-medium text-slate-800">
-                          {formatCurrency(ev.estimatedBudgetCents)}
-                        </span>
+                        Lead: {ev.coordinatorName || 'Unassigned'}
+                        {isBudgetAdmin && (
+                          <>
+                            {' · Est. Budget: '}
+                            <span className="font-mono tabular-nums font-medium text-slate-800">
+                              {formatCurrency(ev.estimatedBudgetCents)}
+                            </span>
+                          </>
+                        )}
                       </p>
                     </div>
 
@@ -454,7 +504,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openNewReviewModal(ev)}
-                          className="px-2.5 py-1.5 text-xs font-medium text-[#0F294D] bg-slate-100 hover:bg-blue-50 hover:text-blue-700 rounded-md whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
+                          className="px-2.5 py-1.5 text-xs font-medium text-[#262A34] bg-slate-100 hover:bg-[#E9EFFA] hover:text-[#384375] rounded-md whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
                         >
                           <ClipboardCheck className="w-3.5 h-3.5" />
                           <span>After-Review</span>
@@ -463,16 +513,26 @@ export const EventsView: React.FC<EventsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => handleLoadEventIntoVideo(ev)}
-                        className="px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md whitespace-nowrap cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-medium text-[#384375] bg-[#E9EFFA] hover:bg-[#DCE4F4] rounded-md whitespace-nowrap cursor-pointer"
                       >
                         Use in Video
                       </button>
+                      {isBudgetAdmin && !isEventManager && (
+                        <button
+                          type="button"
+                          onClick={() => openBudgetEditModal(ev)}
+                          className="px-2.5 py-1.5 text-xs font-medium text-[#262A34] bg-white border border-[#5D6BB4]/35 hover:bg-[#E9EFFA] rounded-md whitespace-nowrap inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Wallet className="w-3.5 h-3.5 text-[#384375]" />
+                          <span>Edit Budget</span>
+                        </button>
+                      )}
                       {isEventManager && (
                         <>
                           <button
                             type="button"
                             onClick={() => openEditModal(ev)}
-                            className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded-md cursor-pointer"
+                            className="p-1.5 text-slate-500 hover:text-[#384375] hover:bg-[#E9EFFA] rounded-md cursor-pointer"
                             aria-label={`Edit ${ev.title}`}
                           >
                             <Pencil className="w-4 h-4" />
@@ -496,17 +556,17 @@ export const EventsView: React.FC<EventsViewProps> = ({
         </div>
 
         {/* Right: Briefing Video Generation Studio */}
-        <div className="xl:col-span-5 seagull-camo-surface border border-blue-200 rounded-xl p-6 space-y-4 shadow-xs">
-          <div className="pb-4 border-b border-blue-200/70">
-            <div className="flex items-center gap-2 text-blue-700 text-xs font-medium">
+        <div className="xl:col-span-5 seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-6 space-y-4 shadow-xs">
+          <div className="pb-4 border-b border-[#5D6BB4]/25">
+            <div className="flex items-center gap-2 text-[#384375] text-xs font-medium">
               <Film className="w-4 h-4" />
-              <span>Mission & Event Briefing Video</span>
+              <span>Mission &amp; Event Briefing Video</span>
             </div>
-            <h2 className="text-lg font-semibold text-slate-900 mt-1">
+            <h2 className="text-lg font-semibold text-[#262A34] mt-1">
               Generate Briefing Video
             </h2>
             <p className="text-xs text-slate-600 mt-1">
-              Create a visual mission or budget summary clip in 16:9 landscape or 9:16 portrait format.
+              Create a visual mission or operational summary clip in 16:9 landscape or 9:16 portrait format.
             </p>
           </div>
 
@@ -515,7 +575,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               <label className="block text-xs font-medium text-slate-700 mb-1.5">
                 Aspect Ratio
               </label>
-              <div className="grid grid-cols-2 gap-2 p-1 bg-white/75 border border-blue-200/70 rounded-lg">
+              <div className="grid grid-cols-2 gap-2 p-1 bg-white/80 border border-[#5D6BB4]/30 rounded-lg">
                 {(['16:9', '9:16'] as const).map((ratio) => (
                   <button
                     key={ratio}
@@ -523,8 +583,8 @@ export const EventsView: React.FC<EventsViewProps> = ({
                     onClick={() => setAspectRatio(ratio)}
                     className={`py-2 px-3 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                       aspectRatio === ratio
-                        ? 'bg-[#1D4ED8] text-white shadow-sm'
-                        : 'text-slate-700 hover:text-[#0F294D]'
+                        ? 'bg-[#384375] text-white shadow-sm'
+                        : 'text-slate-700 hover:text-[#262A34]'
                     }`}
                   >
                     {ratio === '16:9' ? '16:9 Landscape' : '9:16 Portrait'}
@@ -543,14 +603,14 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 minLength={8}
                 value={videoPrompt}
                 onChange={(e) => setVideoPrompt(e.target.value)}
-                className="w-full px-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:border-blue-600"
+                className="w-full px-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:border-[#384375]"
               />
             </div>
 
             <button
               type="submit"
               disabled={generatingVideo}
-              className="w-full py-2.5 px-4 bg-[#1D4ED8] hover:bg-blue-800 disabled:opacity-60 text-white text-xs font-medium rounded-lg inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-4 bg-[#384375] hover:bg-[#2A335C] disabled:opacity-60 text-white text-xs font-medium rounded-lg inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <Film className="w-4 h-4" />
               <span>
@@ -578,7 +638,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               <a
                 href={generatedVideoUrl}
                 download="seagull-briefing.mp4"
-                className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-700 hover:underline"
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#384375] hover:underline"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>Download Briefing Clip (MP4)</span>
@@ -589,14 +649,14 @@ export const EventsView: React.FC<EventsViewProps> = ({
       </div>
 
       {/* Bottom Full-Width Section: Completed Events — After-Review Reports */}
-      <div className="seagull-camo-surface border border-blue-200 rounded-xl p-6 space-y-5 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-blue-200/70">
+      <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-6 space-y-5 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#5D6BB4]/25">
           <div>
-            <div className="flex items-center gap-2 text-blue-700 text-xs font-medium">
+            <div className="flex items-center gap-2 text-[#384375] text-xs font-medium">
               <ClipboardCheck className="w-4 h-4" />
               <span>Post-Operation &amp; Completed Event Documentation</span>
             </div>
-            <h2 className="text-lg font-semibold text-slate-900 mt-1">
+            <h2 className="text-lg font-semibold text-[#262A34] mt-1">
               After-Review Reports ({eventReviews.length})
             </h2>
             <p className="text-xs text-slate-600 mt-0.5">
@@ -612,16 +672,16 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 value={reviewSearch}
                 onChange={(e) => setReviewSearch(e.target.value)}
                 placeholder="Search after-review reports..."
-                className="pl-9 pr-3 py-2 text-xs bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:border-blue-600 w-56"
+                className="pl-9 pr-3 py-2 text-xs bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:border-[#384375] w-56"
               />
             </div>
 
             <button
               type="button"
               onClick={() => exportEventReviewsPdf(filteredReviews)}
-              className="px-3.5 py-2 text-xs font-medium text-[#0F294D] bg-white/90 border border-blue-200 hover:bg-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[#262A34] bg-white/90 border border-[#5D6BB4]/35 hover:bg-white rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <FileText className="w-3.5 h-3.5 text-[#384375]" />
               <span>Export Reviews PDF</span>
             </button>
 
@@ -629,7 +689,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
               <button
                 type="button"
                 onClick={() => openNewReviewModal()}
-                className="px-3.5 py-2 bg-[#1D4ED8] hover:bg-blue-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3.5 py-2 bg-[#384375] hover:bg-[#2A335C] text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Camera className="w-4 h-4" />
                 <span>Write After-Review Report</span>
@@ -878,19 +938,21 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Estimated Budget (MVR)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="50"
-                  value={estimatedBudgetMvr}
-                  onChange={(e) => setEstimatedBudgetMvr(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
-                />
-              </div>
+              {isBudgetAdmin && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Estimated Budget (MVR)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={estimatedBudgetMvr}
+                    onChange={(e) => setEstimatedBudgetMvr(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375]"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -901,7 +963,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Objectives and squad logistics..."
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375]"
                 />
               </div>
 
@@ -916,7 +978,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-blue-800 rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg cursor-pointer"
                 >
                   {submitting ? 'Scheduling...' : 'Create Event'}
                 </button>
@@ -1030,19 +1092,21 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Estimated Budget (MVR)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="50"
-                  value={editBudgetMvr}
-                  onChange={(e) => setEditBudgetMvr(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
-                />
-              </div>
+              {isBudgetAdmin && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    Estimated Budget (MVR)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="50"
+                    value={editBudgetMvr}
+                    onChange={(e) => setEditBudgetMvr(e.target.value)}
+                    className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375]"
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
@@ -1052,7 +1116,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
                   rows={2}
                   value={editDescription}
                   onChange={(e) => setEditDescription(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-[#384375]"
                 />
               </div>
 
@@ -1067,7 +1131,7 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-4 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-blue-800 rounded-lg cursor-pointer"
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg cursor-pointer"
                 >
                   {submitting ? 'Saving...' : 'Save Event'}
                 </button>
@@ -1342,6 +1406,70 @@ export const EventsView: React.FC<EventsViewProps> = ({
                 </>
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Event Estimated Budget Modal (Budget Officer & Leadership) */}
+      {budgetEditTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-6 shadow-lg">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-semibold text-[#0F294D]">
+                  Edit Event Estimated Budget
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 truncate">
+                  {budgetEditTarget.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBudgetEditTarget(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {budgetEditError && (
+              <p className="mt-3 text-xs text-red-600 bg-red-50 p-2.5 rounded-lg">
+                {budgetEditError}
+              </p>
+            )}
+
+            <form onSubmit={handleBudgetEditSubmit} className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  Estimated Budget (MVR)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min="0"
+                  step="0.01"
+                  value={budgetEditMvr}
+                  onChange={(e) => setBudgetEditMvr(e.target.value)}
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums border border-slate-300 rounded-lg focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setBudgetEditTarget(null)}
+                  className="px-3.5 py-2 text-xs font-medium text-slate-600 bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="px-4 py-2 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  {submitting ? 'Saving...' : 'Save Event Budget'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

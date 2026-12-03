@@ -1,7 +1,9 @@
+import crypto from 'crypto';
 import { desc, eq, gte, lte, and, asc, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   budgetAllocations,
+  budgetContributions,
   eventReviewReports,
   expenses,
   portalSettings,
@@ -11,19 +13,62 @@ import {
   staffLogs,
   users,
 } from './schema.ts';
-import { hashPassword } from '../lib/crypto.ts';
 import {
-  BudgetCategorySlice,
-  DashboardSummaryDTO,
-  EventReviewReportDTO,
+  hashPassword,
+  hasCustomEnvSessionSecret,
+  setSessionSecret,
+} from '../lib/crypto.ts';
+import {
+  type BudgetAllocationDTO,
+  type BudgetCategorySlice,
+  type BudgetContributionDTO,
+  type DashboardSummaryDTO,
+  type EventReviewReportDTO,
   EXPENSE_CATEGORIES,
-  ExpenseDTO,
-  MonthlySummary,
-  RegulationDTO,
-  SquadEventDTO,
-  SquadMemberDTO,
-  StaffLogDTO,
+  type ExpenseDTO,
+  type MonthlySummary,
+  type ReceiptPreviewDTO,
+  type RegulationDTO,
+  type SquadEventDTO,
+  type SquadMemberDTO,
+  type StaffContributionSummaryDTO,
+  type StaffLogDTO,
 } from '../shared/types.ts';
+
+let sessionSecretLoaded = false;
+
+export async function ensurePersistentSessionSecret(): Promise<void> {
+  if (sessionSecretLoaded || hasCustomEnvSessionSecret()) {
+    sessionSecretLoaded = true;
+    return;
+  }
+  try {
+    const existing = await db
+      .select()
+      .from(portalSettings)
+      .where(eq(portalSettings.key, 'portal_session_secret'));
+    if (existing[0]?.value && existing[0].value.length >= 16) {
+      setSessionSecret(existing[0].value);
+      sessionSecretLoaded = true;
+      return;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    await db
+      .insert(portalSettings)
+      .values({ key: 'portal_session_secret', value: generated })
+      .onConflictDoNothing();
+    const loaded = await db
+      .select()
+      .from(portalSettings)
+      .where(eq(portalSettings.key, 'portal_session_secret'));
+    if (loaded[0]?.value) {
+      setSessionSecret(loaded[0].value);
+    }
+    sessionSecretLoaded = true;
+  } catch (error) {
+    console.warn('Could not load persistent session secret from DB:', error);
+  }
+}
 
 function wrapDbError(context: string, error: unknown): never {
   console.error(`Database error (${context}):`, error);
@@ -277,9 +322,19 @@ export async function ensureInitialSeedData(commanderId: number) {
 
     const existingBudgets = await db.select().from(budgetAllocations);
     if (existingBudgets.length === 0) {
-      const defaults: { category: string; threeMonthBudgetCents: number }[] = [
-        { category: 'Event', threeMonthBudgetCents: 4500000 },
-        { category: 'SORC Budget', threeMonthBudgetCents: 11000000 },
+      const defaults = [
+        {
+          category: 'Event',
+          threeMonthBudgetCents: 0,
+          monthlyBudgetCents: 0,
+          allTimeBudgetCents: 0,
+        },
+        {
+          category: 'SORC Budget',
+          threeMonthBudgetCents: 0,
+          monthlyBudgetCents: 0,
+          allTimeBudgetCents: 0,
+        },
       ];
       await db.insert(budgetAllocations).values(defaults).onConflictDoNothing();
     }
@@ -767,6 +822,14 @@ export async function updateExpenseLog(
       updateSet.receiptImage = input.receiptImage;
     }
 
+    if (Object.keys(updateSet).length === 0) {
+      const existing = await db
+        .select()
+        .from(expenses)
+        .where(eq(expenses.id, expenseId));
+      return existing[0] ?? null;
+    }
+
     const updated = await db
       .update(expenses)
       .set(updateSet)
@@ -813,14 +876,21 @@ export async function reviewExpenseRequest(
   }
 }
 
-export async function getBudgetAllocationsList() {
+export async function getBudgetAllocationsList(): Promise<
+  BudgetAllocationDTO[]
+> {
   try {
     const rows = await db.select().from(budgetAllocations);
-    const map = new Map(rows.map((r) => [r.category, r.threeMonthBudgetCents]));
-    return EXPENSE_CATEGORIES.map((category) => ({
-      category,
-      threeMonthBudgetCents: map.get(category) ?? 0,
-    }));
+    const map = new Map(rows.map((r) => [r.category, r]));
+    return EXPENSE_CATEGORIES.map((category) => {
+      const row = map.get(category);
+      return {
+        category,
+        threeMonthBudgetCents: row?.threeMonthBudgetCents ?? 0,
+        monthlyBudgetCents: row?.monthlyBudgetCents ?? 0,
+        allTimeBudgetCents: row?.allTimeBudgetCents ?? 0,
+      };
+    });
   } catch (error) {
     wrapDbError('getBudgetAllocationsList', error);
   }
@@ -828,27 +898,389 @@ export async function getBudgetAllocationsList() {
 
 export async function upsertBudgetAllocation(
   category: string,
-  threeMonthBudgetCents: number
+  input: {
+    threeMonthBudgetCents?: number;
+    monthlyBudgetCents?: number;
+    allTimeBudgetCents?: number;
+  }
 ) {
   try {
+    const updateSet: Partial<typeof budgetAllocations.$inferInsert> = {
+      updatedAt: new Date(),
+    };
+    if (input.threeMonthBudgetCents !== undefined) {
+      updateSet.threeMonthBudgetCents = input.threeMonthBudgetCents;
+    }
+    if (input.monthlyBudgetCents !== undefined) {
+      updateSet.monthlyBudgetCents = input.monthlyBudgetCents;
+    }
+    if (input.allTimeBudgetCents !== undefined) {
+      updateSet.allTimeBudgetCents = input.allTimeBudgetCents;
+    }
+
     const result = await db
       .insert(budgetAllocations)
       .values({
         category,
-        threeMonthBudgetCents,
+        threeMonthBudgetCents: input.threeMonthBudgetCents ?? 0,
+        monthlyBudgetCents: input.monthlyBudgetCents ?? 0,
+        allTimeBudgetCents: input.allTimeBudgetCents ?? 0,
         updatedAt: new Date(),
       })
       .onConflictDoUpdate({
         target: budgetAllocations.category,
-        set: {
-          threeMonthBudgetCents,
-          updatedAt: new Date(),
-        },
+        set: updateSet,
       })
       .returning();
     return result[0];
   } catch (error) {
     wrapDbError('upsertBudgetAllocation', error);
+  }
+}
+
+function buildStaffContributionsSummary(
+  contributionRows: Array<typeof budgetContributions.$inferSelect>,
+  memberMap: Map<number, typeof squadMembers.$inferSelect>,
+  currentMonthKey: string
+): StaffContributionSummaryDTO[] {
+  const approvedRows = contributionRows.filter((c) => c.status === 'Approved');
+  const totalPoolCents = approvedRows.reduce(
+    (sum, c) => sum + c.amountCents,
+    0
+  );
+  const grouped = new Map<
+    number,
+    {
+      totalContributedCents: number;
+      monthlyContributedCents: number;
+      contributionCount: number;
+      latestContributionDate: string;
+    }
+  >();
+
+  for (const row of approvedRows) {
+    const prev = grouped.get(row.memberId) ?? {
+      totalContributedCents: 0,
+      monthlyContributedCents: 0,
+      contributionCount: 0,
+      latestContributionDate: row.contributionDate,
+    };
+    prev.totalContributedCents += row.amountCents;
+    if (row.contributionDate.startsWith(currentMonthKey)) {
+      prev.monthlyContributedCents += row.amountCents;
+    }
+    prev.contributionCount += 1;
+    if (row.contributionDate > prev.latestContributionDate) {
+      prev.latestContributionDate = row.contributionDate;
+    }
+    grouped.set(row.memberId, prev);
+  }
+
+  const summaries: StaffContributionSummaryDTO[] = [];
+  for (const [memberId, agg] of grouped.entries()) {
+    const m = memberMap.get(memberId);
+    if (!m) continue;
+    const sharePercent =
+      totalPoolCents > 0
+        ? Number(((agg.totalContributedCents / totalPoolCents) * 100).toFixed(1))
+        : 0;
+    summaries.push({
+      memberId,
+      memberName: m.name,
+      memberRank: m.rank,
+      memberServiceNumber: m.serviceNumber,
+      memberDesignation: m.designation,
+      totalContributedCents: agg.totalContributedCents,
+      monthlyContributedCents: agg.monthlyContributedCents,
+      contributionCount: agg.contributionCount,
+      sharePercent,
+      latestContributionDate: agg.latestContributionDate,
+    });
+  }
+
+  summaries.sort((a, b) => {
+    if (b.totalContributedCents !== a.totalContributedCents) {
+      return b.totalContributedCents - a.totalContributedCents;
+    }
+    return b.latestContributionDate.localeCompare(a.latestContributionDate);
+  });
+  return summaries;
+}
+
+function mapBudgetContributionRows(
+  rows: Array<typeof budgetContributions.$inferSelect>,
+  memberMap: Map<number, typeof squadMembers.$inferSelect>
+): BudgetContributionDTO[] {
+  return rows.map((row) => {
+    const m = memberMap.get(row.memberId);
+    const r = row.recordedById ? memberMap.get(row.recordedById) : undefined;
+    const rev = row.reviewerId ? memberMap.get(row.reviewerId) : undefined;
+    return {
+      id: row.id,
+      memberId: row.memberId,
+      memberName: m?.name ?? 'Unknown Member',
+      memberRank: m?.rank ?? 'Member',
+      memberServiceNumber: m?.serviceNumber ?? 'N/A',
+      memberDesignation: m?.designation ?? 'Member',
+      category: row.category,
+      amountCents: row.amountCents,
+      contributionDate: row.contributionDate,
+      note: row.note,
+      receiptImage: row.receiptImage ?? null,
+      status: row.status,
+      appliedToBudget: row.appliedToBudget,
+      recordedById: row.recordedById,
+      recordedByName: r ? `${r.rank} ${r.name}` : null,
+      reviewerId: row.reviewerId ?? null,
+      reviewerName: rev ? `${rev.rank} ${rev.name}` : null,
+      reviewNote: row.reviewNote ?? null,
+      reviewedAt: row.reviewedAt ? row.reviewedAt.toISOString() : null,
+      createdAt: row.createdAt.toISOString(),
+    };
+  });
+}
+
+export async function getBudgetContributionsList(): Promise<
+  BudgetContributionDTO[]
+> {
+  try {
+    const [rows, members] = await Promise.all([
+      db
+        .select()
+        .from(budgetContributions)
+        .orderBy(
+          desc(budgetContributions.contributionDate),
+          desc(budgetContributions.id)
+        ),
+      db.select().from(squadMembers),
+    ]);
+    const memberMap = new Map(members.map((m) => [m.id, m]));
+    return mapBudgetContributionRows(rows, memberMap);
+  } catch (error) {
+    wrapDbError('getBudgetContributionsList', error);
+  }
+}
+
+export async function createBudgetContribution(input: {
+  memberId: number;
+  category: string;
+  amountCents: number;
+  contributionDate: string;
+  note: string;
+  receiptImage?: string | null;
+  status: 'Pending' | 'Approved';
+  addToBudgetTotals: boolean;
+  recordedById: number;
+}) {
+  try {
+    const { startDate, endDate, monthKeys } = getThreeMonthWindow();
+    const currentMonth = monthKeys[monthKeys.length - 1];
+    const inThreeMonth =
+      input.contributionDate >= startDate && input.contributionDate <= endDate;
+    const inCurrentMonth = input.contributionDate.startsWith(currentMonth.key);
+    const shouldApplyTotals =
+      input.status === 'Approved' && input.addToBudgetTotals;
+
+    return await db.transaction(async (tx) => {
+      const inserted = await tx
+        .insert(budgetContributions)
+        .values({
+          memberId: input.memberId,
+          category: input.category,
+          amountCents: input.amountCents,
+          contributionDate: input.contributionDate,
+          note: input.note.trim(),
+          receiptImage: input.receiptImage ?? null,
+          status: input.status,
+          appliedToBudget: shouldApplyTotals,
+          recordedById: input.recordedById,
+          reviewerId: input.status === 'Approved' ? input.recordedById : null,
+          reviewedAt: input.status === 'Approved' ? new Date() : null,
+        })
+        .returning();
+
+      if (shouldApplyTotals) {
+        const existingRows = await tx
+          .select()
+          .from(budgetAllocations)
+          .where(eq(budgetAllocations.category, input.category));
+        const existing = existingRows[0];
+
+        const nextAllTime = (existing?.allTimeBudgetCents ?? 0) + input.amountCents;
+        const nextThreeMonth =
+          (existing?.threeMonthBudgetCents ?? 0) +
+          (inThreeMonth ? input.amountCents : 0);
+        const nextMonthly =
+          (existing?.monthlyBudgetCents ?? 0) +
+          (inCurrentMonth ? input.amountCents : 0);
+
+        await tx
+          .insert(budgetAllocations)
+          .values({
+            category: input.category,
+            allTimeBudgetCents: nextAllTime,
+            threeMonthBudgetCents: nextThreeMonth,
+            monthlyBudgetCents: nextMonthly,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: budgetAllocations.category,
+            set: {
+              allTimeBudgetCents: nextAllTime,
+              threeMonthBudgetCents: nextThreeMonth,
+              monthlyBudgetCents: nextMonthly,
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      return inserted[0];
+    });
+  } catch (error) {
+    wrapDbError('createBudgetContribution', error);
+  }
+}
+
+export async function reviewBudgetContribution(
+  id: number,
+  reviewerId: number,
+  decision: 'Approved' | 'Rejected',
+  reviewNote?: string
+) {
+  try {
+    const { startDate, endDate, monthKeys } = getThreeMonthWindow();
+    const currentMonth = monthKeys[monthKeys.length - 1];
+
+    return await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(budgetContributions)
+        .where(eq(budgetContributions.id, id));
+      const existing = existingRows[0];
+      if (!existing) return null;
+
+      if (existing.status !== 'Pending') {
+        if (existing.status === decision) {
+          return existing;
+        }
+        throw new Error('This budget receipt has already been reviewed.');
+      }
+
+      const shouldApplyTotals =
+        decision === 'Approved' && !existing.appliedToBudget;
+
+      const updatedRows = await tx
+        .update(budgetContributions)
+        .set({
+          status: decision,
+          reviewerId,
+          reviewNote: reviewNote?.trim() || null,
+          reviewedAt: new Date(),
+          appliedToBudget: shouldApplyTotals ? true : existing.appliedToBudget,
+        })
+        .where(eq(budgetContributions.id, id))
+        .returning();
+
+      if (shouldApplyTotals) {
+        const inThreeMonth =
+          existing.contributionDate >= startDate &&
+          existing.contributionDate <= endDate;
+        const inCurrentMonth = existing.contributionDate.startsWith(
+          currentMonth.key
+        );
+
+        const allocRows = await tx
+          .select()
+          .from(budgetAllocations)
+          .where(eq(budgetAllocations.category, existing.category));
+        const alloc = allocRows[0];
+
+        const nextAllTime =
+          (alloc?.allTimeBudgetCents ?? 0) + existing.amountCents;
+        const nextThreeMonth =
+          (alloc?.threeMonthBudgetCents ?? 0) +
+          (inThreeMonth ? existing.amountCents : 0);
+        const nextMonthly =
+          (alloc?.monthlyBudgetCents ?? 0) +
+          (inCurrentMonth ? existing.amountCents : 0);
+
+        await tx
+          .insert(budgetAllocations)
+          .values({
+            category: existing.category,
+            allTimeBudgetCents: nextAllTime,
+            threeMonthBudgetCents: nextThreeMonth,
+            monthlyBudgetCents: nextMonthly,
+            updatedAt: new Date(),
+          })
+          .onConflictDoUpdate({
+            target: budgetAllocations.category,
+            set: {
+              allTimeBudgetCents: nextAllTime,
+              threeMonthBudgetCents: nextThreeMonth,
+              monthlyBudgetCents: nextMonthly,
+              updatedAt: new Date(),
+            },
+          });
+      }
+
+      return updatedRows[0] ?? null;
+    });
+  } catch (error) {
+    wrapDbError('reviewBudgetContribution', error);
+  }
+}
+
+export async function deleteBudgetContribution(id: number) {
+  try {
+    const { startDate, endDate, monthKeys } = getThreeMonthWindow();
+    const currentMonth = monthKeys[monthKeys.length - 1];
+
+    return await db.transaction(async (tx) => {
+      const deletedRows = await tx
+        .delete(budgetContributions)
+        .where(eq(budgetContributions.id, id))
+        .returning();
+      const deleted = deletedRows[0];
+      if (!deleted) return null;
+
+      if (deleted.appliedToBudget && deleted.status === 'Approved') {
+        const existingRows = await tx
+          .select()
+          .from(budgetAllocations)
+          .where(eq(budgetAllocations.category, deleted.category));
+        const existing = existingRows[0];
+        if (existing) {
+          const inThreeMonth =
+            deleted.contributionDate >= startDate &&
+            deleted.contributionDate <= endDate;
+          const inCurrentMonth = deleted.contributionDate.startsWith(
+            currentMonth.key
+          );
+
+          await tx
+            .update(budgetAllocations)
+            .set({
+              allTimeBudgetCents: Math.max(
+                0,
+                existing.allTimeBudgetCents - deleted.amountCents
+              ),
+              threeMonthBudgetCents: inThreeMonth
+                ? Math.max(0, existing.threeMonthBudgetCents - deleted.amountCents)
+                : existing.threeMonthBudgetCents,
+              monthlyBudgetCents: inCurrentMonth
+                ? Math.max(0, existing.monthlyBudgetCents - deleted.amountCents)
+                : existing.monthlyBudgetCents,
+              updatedAt: new Date(),
+            })
+            .where(eq(budgetAllocations.category, deleted.category));
+        }
+      }
+
+      return deleted;
+    });
+  } catch (error) {
+    wrapDbError('deleteBudgetContribution', error);
   }
 }
 
@@ -974,23 +1406,63 @@ export async function deleteSquadEvent(id: number) {
   }
 }
 
+export async function updateSquadEventBudget(
+  id: number,
+  estimatedBudgetCents: number
+) {
+  try {
+    const updated = await db
+      .update(squadEvents)
+      .set({ estimatedBudgetCents })
+      .where(eq(squadEvents.id, id))
+      .returning();
+    return updated[0] ?? null;
+  } catch (error) {
+    wrapDbError('updateSquadEventBudget', error);
+  }
+}
+
 export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
   try {
     const { startDate, endDate, windowLabel, monthKeys } = getThreeMonthWindow();
+    const currentMonth = monthKeys[monthKeys.length - 1];
 
-    const [members, budgets, threeMonthExpenses, upcomingEvents] =
+    const [members, budgets, allExpenses, upcomingEvents, contributionRows] =
       await Promise.all([
         db.select().from(squadMembers),
         getBudgetAllocationsList(),
-        getExpensesList({ threeMonthsOnly: true }),
+        getExpensesList(),
         getUpcomingEventsList(),
+        db
+          .select()
+          .from(budgetContributions)
+          .orderBy(
+            desc(budgetContributions.contributionDate),
+            desc(budgetContributions.id)
+          ),
       ]);
+    const memberMap = new Map(members.map((m) => [m.id, m]));
 
     const staffTotal = members.length;
     const activeStaffCount = members.filter((m) => m.status === 'Active').length;
 
+    const threeMonthExpenses = allExpenses.filter(
+      (e) => e.expenseDate >= startDate && e.expenseDate <= endDate
+    );
+    const currentMonthExpenses = allExpenses.filter((e) =>
+      e.expenseDate.startsWith(currentMonth.key)
+    );
+
     const totalAllocatedThreeMonthCents = budgets.reduce(
       (sum, b) => sum + b.threeMonthBudgetCents,
+      0
+    );
+    const totalAllocatedMonthlyCents = budgets.reduce(
+      (sum, b) => sum + b.monthlyBudgetCents,
+      0
+    );
+    const totalAllocatedAllTimeCents = budgets.reduce(
+      (sum, b) => sum + b.allTimeBudgetCents,
       0
     );
 
@@ -1009,14 +1481,26 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
       (sum, e) => sum + e.amountCents,
       0
     );
-
     const remainingThreeMonthCents =
       totalAllocatedThreeMonthCents - totalApprovedThreeMonthCents;
 
-    const pieDenominator =
-      totalApprovedThreeMonthCents > 0
-        ? totalApprovedThreeMonthCents
-        : totalAllocatedThreeMonthCents || 1;
+    const totalApprovedCurrentMonthCents = currentMonthExpenses
+      .filter((e) => e.status === 'Approved')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const totalPendingCurrentMonthCents = currentMonthExpenses
+      .filter((e) => e.status === 'Pending')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const remainingMonthlyCents =
+      totalAllocatedMonthlyCents - totalApprovedCurrentMonthCents;
+
+    const totalApprovedAllTimeCents = allExpenses
+      .filter((e) => e.status === 'Approved')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const totalPendingAllTimeCents = allExpenses
+      .filter((e) => e.status === 'Pending')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const remainingAllTimeCents =
+      totalAllocatedAllTimeCents - totalApprovedAllTimeCents;
 
     const pieChartSlices: BudgetCategorySlice[] = budgets.map((b) => {
       const catApproved = approvedThreeMonth
@@ -1026,13 +1510,21 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
         .filter((e) => e.category === b.category)
         .reduce((s, e) => s + e.amountCents, 0);
 
-      const basis =
-        totalApprovedThreeMonthCents > 0 ? catApproved : b.threeMonthBudgetCents;
-      const sharePercent = Number(((basis / pieDenominator) * 100).toFixed(1));
+      const sharePercent =
+        totalAllocatedThreeMonthCents > 0
+          ? Number(
+              (
+                (b.threeMonthBudgetCents / totalAllocatedThreeMonthCents) *
+                100
+              ).toFixed(1)
+            )
+          : 0;
 
       return {
         category: b.category,
         allocatedCents: b.threeMonthBudgetCents,
+        monthlyBudgetCents: b.monthlyBudgetCents,
+        allTimeBudgetCents: b.allTimeBudgetCents,
         spentCents: catApproved,
         pendingCents: catPending,
         remainingCents: b.threeMonthBudgetCents - catApproved,
@@ -1057,27 +1549,77 @@ export async function getDashboardSummary(): Promise<DashboardSummaryDTO> {
       };
     });
 
-    const allPending = await getExpensesList({ status: 'Pending' });
+    const allPending = allExpenses.filter((e) => e.status === 'Pending');
+    const mappedContributions = mapBudgetContributionRows(
+      contributionRows,
+      memberMap
+    );
+    const pendingContributions = mappedContributions.filter(
+      (c) => c.status === 'Pending'
+    );
+    const uploadedReceipts: ReceiptPreviewDTO[] = [
+      ...allExpenses
+        .filter((e) => Boolean(e.receiptImage))
+        .map((e) => ({
+          id: e.id,
+          title: e.title,
+          amountCents: e.amountCents,
+          expenseDate: e.expenseDate,
+          receiptImage: e.receiptImage!,
+          status: e.status,
+        })),
+      ...mappedContributions
+        .filter((c) => c.status === 'Approved' && Boolean(c.receiptImage))
+        .map((c) => ({
+          id: -c.id,
+          title: `${c.memberRank} ${c.memberName} · ${c.category} Budget Receipt`,
+          amountCents: c.amountCents,
+          expenseDate: c.contributionDate,
+          receiptImage: c.receiptImage!,
+          status: c.status,
+        })),
+    ].sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
+
     const flaggedExpenseCount = threeMonthExpenses.filter(
       (e) => e.isFlagged
     ).length;
+
+    const staffContributions = buildStaffContributionsSummary(
+      contributionRows,
+      memberMap,
+      currentMonth.key
+    );
 
     return {
       windowStart: startDate,
       windowEnd: endDate,
       windowLabel,
+      currentMonthKey: currentMonth.key,
+      currentMonthLabel: currentMonth.label,
       staffTotal,
       activeStaffCount,
       totalAllocatedThreeMonthCents,
       totalApprovedThreeMonthCents,
       totalPendingThreeMonthCents,
       remainingThreeMonthCents,
+      totalAllocatedMonthlyCents,
+      totalApprovedCurrentMonthCents,
+      totalPendingCurrentMonthCents,
+      remainingMonthlyCents,
+      totalAllocatedAllTimeCents,
+      totalApprovedAllTimeCents,
+      totalPendingAllTimeCents,
+      remainingAllTimeCents,
       pendingApprovalCount: allPending.length,
+      pendingContributionCount: pendingContributions.length,
       flaggedExpenseCount,
       pieChartSlices,
       monthlyBreakdown,
       upcomingEvents: upcomingEvents.slice(0, 6),
       recentPendingExpenses: allPending.slice(0, 6),
+      pendingBudgetContributions: pendingContributions,
+      uploadedReceipts,
+      staffContributions,
       syncedAt: new Date().toISOString(),
     };
   } catch (error) {
@@ -1452,7 +1994,8 @@ export async function getFullPortalSyncData(): Promise<{
   members: SquadMemberDTO[];
   staffLogs: StaffLogDTO[];
   expenses: ExpenseDTO[];
-  budgets: { category: string; threeMonthBudgetCents: number }[];
+  budgets: BudgetAllocationDTO[];
+  budgetContributions: BudgetContributionDTO[];
   events: SquadEventDTO[];
   allEvents: SquadEventDTO[];
   eventReviews: EventReviewReportDTO[];
@@ -1460,12 +2003,14 @@ export async function getFullPortalSyncData(): Promise<{
 }> {
   try {
     const { startDate, endDate, windowLabel, monthKeys } = getThreeMonthWindow();
+    const currentMonth = monthKeys[monthKeys.length - 1];
     const today = offsetDateStr(0);
     const todayMs = new Date(`${today}T00:00:00`).getTime();
 
     const [
       memberRows,
       budgetRows,
+      contributionRows,
       expenseRows,
       eventRows,
       staffLogRows,
@@ -1474,6 +2019,13 @@ export async function getFullPortalSyncData(): Promise<{
     ] = await Promise.all([
       db.select().from(squadMembers).orderBy(asc(squadMembers.id)),
       db.select().from(budgetAllocations),
+      db
+        .select()
+        .from(budgetContributions)
+        .orderBy(
+          desc(budgetContributions.contributionDate),
+          desc(budgetContributions.id)
+        ),
       db
         .select()
         .from(expenses)
@@ -1551,13 +2103,16 @@ export async function getFullPortalSyncData(): Promise<{
       };
     });
 
-    const budgetMap = new Map(
-      budgetRows.map((r) => [r.category, r.threeMonthBudgetCents])
-    );
-    const budgets = EXPENSE_CATEGORIES.map((category) => ({
-      category,
-      threeMonthBudgetCents: budgetMap.get(category) ?? 0,
-    }));
+    const budgetMap = new Map(budgetRows.map((r) => [r.category, r]));
+    const budgets: BudgetAllocationDTO[] = EXPENSE_CATEGORIES.map((category) => {
+      const row = budgetMap.get(category);
+      return {
+        category,
+        threeMonthBudgetCents: row?.threeMonthBudgetCents ?? 0,
+        monthlyBudgetCents: row?.monthlyBudgetCents ?? 0,
+        allTimeBudgetCents: row?.allTimeBudgetCents ?? 0,
+      };
+    });
 
     const allEvents: SquadEventDTO[] = eventRows.map((ev) => {
       const c = ev.coordinatorId ? memberMap.get(ev.coordinatorId) : undefined;
@@ -1659,6 +2214,9 @@ export async function getFullPortalSyncData(): Promise<{
     const threeMonthExpenses = mappedExpenses.filter(
       (e) => e.expenseDate >= startDate && e.expenseDate <= endDate
     );
+    const currentMonthExpenses = mappedExpenses.filter((e) =>
+      e.expenseDate.startsWith(currentMonth.key)
+    );
     const approvedThreeMonth = threeMonthExpenses.filter(
       (e) => e.status === 'Approved'
     );
@@ -1670,6 +2228,15 @@ export async function getFullPortalSyncData(): Promise<{
       (sum, b) => sum + b.threeMonthBudgetCents,
       0
     );
+    const totalAllocatedMonthlyCents = budgets.reduce(
+      (sum, b) => sum + b.monthlyBudgetCents,
+      0
+    );
+    const totalAllocatedAllTimeCents = budgets.reduce(
+      (sum, b) => sum + b.allTimeBudgetCents,
+      0
+    );
+
     const totalApprovedThreeMonthCents = approvedThreeMonth.reduce(
       (sum, e) => sum + e.amountCents,
       0
@@ -1681,10 +2248,23 @@ export async function getFullPortalSyncData(): Promise<{
     const remainingThreeMonthCents =
       totalAllocatedThreeMonthCents - totalApprovedThreeMonthCents;
 
-    const pieDenominator =
-      totalApprovedThreeMonthCents > 0
-        ? totalApprovedThreeMonthCents
-        : totalAllocatedThreeMonthCents || 1;
+    const totalApprovedCurrentMonthCents = currentMonthExpenses
+      .filter((e) => e.status === 'Approved')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const totalPendingCurrentMonthCents = currentMonthExpenses
+      .filter((e) => e.status === 'Pending')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const remainingMonthlyCents =
+      totalAllocatedMonthlyCents - totalApprovedCurrentMonthCents;
+
+    const totalApprovedAllTimeCents = mappedExpenses
+      .filter((e) => e.status === 'Approved')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const totalPendingAllTimeCents = mappedExpenses
+      .filter((e) => e.status === 'Pending')
+      .reduce((sum, e) => sum + e.amountCents, 0);
+    const remainingAllTimeCents =
+      totalAllocatedAllTimeCents - totalApprovedAllTimeCents;
 
     const pieChartSlices: BudgetCategorySlice[] = budgets.map((b) => {
       const catApproved = approvedThreeMonth
@@ -1694,13 +2274,21 @@ export async function getFullPortalSyncData(): Promise<{
         .filter((e) => e.category === b.category)
         .reduce((s, e) => s + e.amountCents, 0);
 
-      const basis =
-        totalApprovedThreeMonthCents > 0 ? catApproved : b.threeMonthBudgetCents;
-      const sharePercent = Number(((basis / pieDenominator) * 100).toFixed(1));
+      const sharePercent =
+        totalAllocatedThreeMonthCents > 0
+          ? Number(
+              (
+                (b.threeMonthBudgetCents / totalAllocatedThreeMonthCents) *
+                100
+              ).toFixed(1)
+            )
+          : 0;
 
       return {
         category: b.category,
         allocatedCents: b.threeMonthBudgetCents,
+        monthlyBudgetCents: b.monthlyBudgetCents,
+        allTimeBudgetCents: b.allTimeBudgetCents,
         spentCents: catApproved,
         pendingCents: catPending,
         remainingCents: b.threeMonthBudgetCents - catApproved,
@@ -1730,22 +2318,73 @@ export async function getFullPortalSyncData(): Promise<{
       (e) => e.isFlagged
     ).length;
 
+    const mappedContributions = mapBudgetContributionRows(
+      contributionRows,
+      memberMap
+    );
+    const pendingContributions = mappedContributions.filter(
+      (c) => c.status === 'Pending'
+    );
+
+    const uploadedReceipts: ReceiptPreviewDTO[] = [
+      ...mappedExpenses
+        .filter((e) => Boolean(e.receiptImage))
+        .map((e) => ({
+          id: e.id,
+          title: e.title,
+          amountCents: e.amountCents,
+          expenseDate: e.expenseDate,
+          receiptImage: e.receiptImage!,
+          status: e.status,
+        })),
+      ...mappedContributions
+        .filter((c) => c.status === 'Approved' && Boolean(c.receiptImage))
+        .map((c) => ({
+          id: -c.id,
+          title: `${c.memberRank} ${c.memberName} · ${c.category} Budget Receipt`,
+          amountCents: c.amountCents,
+          expenseDate: c.contributionDate,
+          receiptImage: c.receiptImage!,
+          status: c.status,
+        })),
+    ].sort((a, b) => b.expenseDate.localeCompare(a.expenseDate));
+
+    const staffContributions = buildStaffContributionsSummary(
+      contributionRows,
+      memberMap,
+      currentMonth.key
+    );
+
     const dashboard: DashboardSummaryDTO = {
       windowStart: startDate,
       windowEnd: endDate,
       windowLabel,
+      currentMonthKey: currentMonth.key,
+      currentMonthLabel: currentMonth.label,
       staffTotal: members.length,
       activeStaffCount: members.filter((m) => m.status === 'Active').length,
       totalAllocatedThreeMonthCents,
       totalApprovedThreeMonthCents,
       totalPendingThreeMonthCents,
       remainingThreeMonthCents,
+      totalAllocatedMonthlyCents,
+      totalApprovedCurrentMonthCents,
+      totalPendingCurrentMonthCents,
+      remainingMonthlyCents,
+      totalAllocatedAllTimeCents,
+      totalApprovedAllTimeCents,
+      totalPendingAllTimeCents,
+      remainingAllTimeCents,
       pendingApprovalCount: allPending.length,
+      pendingContributionCount: pendingContributions.length,
       flaggedExpenseCount,
       pieChartSlices,
       monthlyBreakdown,
       upcomingEvents: events.slice(0, 6),
       recentPendingExpenses: allPending.slice(0, 6),
+      pendingBudgetContributions: pendingContributions,
+      uploadedReceipts,
+      staffContributions,
       syncedAt: new Date().toISOString(),
     };
 
@@ -1755,6 +2394,7 @@ export async function getFullPortalSyncData(): Promise<{
       staffLogs: mappedStaffLogs,
       expenses: mappedExpenses,
       budgets,
+      budgetContributions: mappedContributions,
       events,
       allEvents,
       eventReviews: mappedReviews,

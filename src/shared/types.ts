@@ -13,7 +13,19 @@ export const EXPENSE_CATEGORIES = ['Event', 'SORC Budget'] as const;
 
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
-export const MEMBER_STATUSES = ['Active', 'On Leave', 'Deployed'] as const;
+export const STAFF_LEAVE_OPTIONS = [
+  'On Leave',
+  'Official Leave',
+  '72hrs Leave',
+  'Medical Leave',
+] as const;
+export type StaffLeaveOption = (typeof STAFF_LEAVE_OPTIONS)[number];
+
+export const MEMBER_STATUSES = [
+  'Active',
+  'Deployed',
+  ...STAFF_LEAVE_OPTIONS,
+] as const;
 export type MemberStatus = (typeof MEMBER_STATUSES)[number];
 
 export const STAFF_LOG_TYPES = [
@@ -98,9 +110,18 @@ export interface SquadMemberDTO {
   createdAt: string;
 }
 
+export interface BudgetAllocationDTO {
+  category: string;
+  threeMonthBudgetCents: number;
+  monthlyBudgetCents: number;
+  allTimeBudgetCents: number;
+}
+
 export interface BudgetCategorySlice {
   category: string;
   allocatedCents: number;
+  monthlyBudgetCents: number;
+  allTimeBudgetCents: number;
   spentCents: number;
   pendingCents: number;
   remainingCents: number;
@@ -152,35 +173,113 @@ export interface SquadEventDTO {
   daysUntil: number;
 }
 
+export interface ReceiptPreviewDTO {
+  id: number;
+  title: string;
+  amountCents: number;
+  expenseDate: string;
+  receiptImage: string;
+  status: string;
+}
+
+export interface BudgetContributionDTO {
+  id: number;
+  memberId: number;
+  memberName: string;
+  memberRank: string;
+  memberServiceNumber: string;
+  memberDesignation: string;
+  category: string;
+  amountCents: number;
+  contributionDate: string;
+  note: string;
+  receiptImage: string | null;
+  status: 'Pending' | 'Approved' | 'Rejected' | string;
+  appliedToBudget: boolean;
+  recordedById: number | null;
+  recordedByName: string | null;
+  reviewerId: number | null;
+  reviewerName: string | null;
+  reviewNote: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface StaffContributionSummaryDTO {
+  memberId: number;
+  memberName: string;
+  memberRank: string;
+  memberServiceNumber: string;
+  memberDesignation: string;
+  totalContributedCents: number;
+  monthlyContributedCents: number;
+  contributionCount: number;
+  sharePercent: number;
+  latestContributionDate: string;
+}
+
 export interface DashboardSummaryDTO {
   windowStart: string;
   windowEnd: string;
   windowLabel: string;
+  currentMonthKey: string;
+  currentMonthLabel: string;
   staffTotal: number;
   activeStaffCount: number;
   totalAllocatedThreeMonthCents: number;
   totalApprovedThreeMonthCents: number;
   totalPendingThreeMonthCents: number;
   remainingThreeMonthCents: number;
+  totalAllocatedMonthlyCents: number;
+  totalApprovedCurrentMonthCents: number;
+  totalPendingCurrentMonthCents: number;
+  remainingMonthlyCents: number;
+  totalAllocatedAllTimeCents: number;
+  totalApprovedAllTimeCents: number;
+  totalPendingAllTimeCents: number;
+  remainingAllTimeCents: number;
   pendingApprovalCount: number;
+  pendingContributionCount: number;
   flaggedExpenseCount: number;
   pieChartSlices: BudgetCategorySlice[];
   monthlyBreakdown: MonthlySummary[];
   upcomingEvents: SquadEventDTO[];
   recentPendingExpenses: ExpenseDTO[];
+  pendingBudgetContributions: BudgetContributionDTO[];
+  uploadedReceipts: ReceiptPreviewDTO[];
+  staffContributions: StaffContributionSummaryDTO[];
   syncedAt: string;
 }
 
+export function isBudgetOfficer(designation: string): boolean {
+  return designation === 'Budget Officer';
+}
+
 export function canApproveExpenses(designation: string): boolean {
-  return (
-    designation === 'Commander' ||
-    designation === 'Deputy Commander' ||
-    designation === 'Team Leader' ||
-    designation === 'Budget Officer'
-  );
+  return designation === 'Budget Officer';
+}
+
+export function canEditExpenseLogs(designation: string): boolean {
+  return designation === 'Budget Officer';
 }
 
 export function canManageStaff(designation: string): boolean {
+  return (
+    designation === 'Commander' ||
+    designation === 'Deputy Commander' ||
+    designation === 'Team Leader'
+  );
+}
+
+export function canViewStaffLeave(designation: string): boolean {
+  return (
+    designation === 'Commander' ||
+    designation === 'Deputy Commander' ||
+    designation === 'Team Leader'
+  );
+}
+
+export function canViewStaffLogs(designation: string): boolean {
   return (
     designation === 'Commander' ||
     designation === 'Deputy Commander' ||
@@ -197,12 +296,7 @@ export function canEditLogs(designation: string): boolean {
 }
 
 export function canManageBudgets(designation: string): boolean {
-  return (
-    designation === 'Commander' ||
-    designation === 'Deputy Commander' ||
-    designation === 'Team Leader' ||
-    designation === 'Budget Officer'
-  );
+  return designation === 'Budget Officer';
 }
 
 export function canManageEvents(designation: string): boolean {

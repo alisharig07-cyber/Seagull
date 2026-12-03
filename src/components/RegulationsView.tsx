@@ -287,14 +287,14 @@ export const RegulationsView: React.FC<RegulationsViewProps> = ({
   return (
     <div className="space-y-6">
       {/* Top Action & Filter Card */}
-      <div className="seagull-camo-surface border border-blue-200 rounded-xl p-6 space-y-4 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-blue-200/70">
+      <div className="seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl p-6 space-y-4 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#5D6BB4]/25">
           <div>
-            <div className="flex items-center gap-2 text-blue-700 text-xs font-medium">
+            <div className="flex items-center gap-2 text-[#384375] text-xs font-medium">
               <Scale className="w-4 h-4" />
               <span>SEAGULL Legal &amp; Compliance Repository</span>
             </div>
-            <h2 className="text-lg font-semibold text-slate-900 mt-1">
+            <h2 className="text-lg font-semibold text-[#262A34] mt-1">
               Laws &amp; Regulations ({regulations.length})
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -306,9 +306,9 @@ export const RegulationsView: React.FC<RegulationsViewProps> = ({
             <button
               type="button"
               onClick={() => exportRegulationsPdf(filtered)}
-              className="px-3.5 py-2 text-xs font-medium text-[#0F294D] bg-blue-50 border border-blue-200 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[#262A34] bg-[#E9EFFA] border border-[#5D6BB4]/35 hover:bg-[#DCE4F4] rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" />
+              <FileText className="w-3.5 h-3.5 text-[#384375]" />
               <span>Export Index PDF</span>
             </button>
 
@@ -316,7 +316,7 @@ export const RegulationsView: React.FC<RegulationsViewProps> = ({
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="px-3.5 py-2 bg-[#1D4ED8] hover:bg-blue-800 text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                className="px-3.5 py-2 bg-[#384375] hover:bg-[#2A335C] text-white text-xs font-medium rounded-lg inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>Upload Law / Regulation</span>
@@ -333,14 +333,14 @@ export const RegulationsView: React.FC<RegulationsViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by law title, reference code, or keyword..."
-              className="w-full pl-9 pr-3 py-2 text-sm bg-white/95 border border-blue-200 rounded-lg focus:outline-none focus:border-blue-600"
+              className="w-full pl-9 pr-3 py-2 text-sm bg-white/95 border border-[#5D6BB4]/35 rounded-lg focus:outline-none focus:border-[#384375]"
             />
           </div>
 
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
-            className="px-3 py-2 text-sm border border-blue-200 rounded-lg bg-white/95 focus:outline-none focus:border-blue-600"
+            className="px-3 py-2 text-sm border border-[#5D6BB4]/35 rounded-lg bg-white/95 focus:outline-none focus:border-[#384375]"
           >
             <option value="All">All Categories</option>
             {REGULATION_CATEGORIES.map((cat) => (
@@ -455,16 +455,16 @@ export const RegulationsView: React.FC<RegulationsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setViewerItem(reg)}
-                    className="px-3 py-1.5 text-xs font-medium text-[#0F294D] bg-blue-50 hover:bg-blue-100 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 text-xs font-medium text-[#262A34] bg-[#E9EFFA] hover:bg-[#DCE4F4] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Eye className="w-3.5 h-3.5 text-[#1D4ED8]" />
+                    <Eye className="w-3.5 h-3.5 text-[#384375]" />
                     <span>Read</span>
                   </button>
                   {reg.documentData && (
                     <button
                       type="button"
                       onClick={() => handleDownloadDocument(reg)}
-                      className="px-3 py-1.5 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-blue-800 rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-1.5 text-xs font-medium text-white bg-[#384375] hover:bg-[#2A335C] rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Download</span>

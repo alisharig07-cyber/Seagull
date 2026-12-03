@@ -6,20 +6,24 @@ import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
 import {
   claimInitialCommander,
+  createBudgetContribution,
   createEventReviewReport,
   createExpenseRequest,
   createRegulation,
   createSquadEvent,
   createSquadMember,
   createStaffLog,
+  deleteBudgetContribution,
   deleteEventReviewReport,
   deleteExpenseLog,
   deleteRegulation,
   deleteSquadEvent,
   deleteSquadMember,
   deleteStaffLog,
+  ensurePersistentSessionSecret,
   getAllMembers,
   getBudgetAllocationsList,
+  getBudgetContributionsList,
   getDashboardSummary,
   getEventReviewReportsList,
   getExpensesList,
@@ -31,24 +35,31 @@ import {
   getUpcomingEventsList,
   hasClaimedCommander,
   resetSquadMemberPassword,
+  reviewBudgetContribution,
   reviewExpenseRequest,
   updateEventReviewReport,
   updateExpenseLog,
   updateRegulation,
   updateSquadEvent,
+  updateSquadEventBudget,
   updateSquadMember,
   updateStaffLog,
   upsertBudgetAllocation,
 } from './src/db/repository.ts';
 import { signPortalToken, verifyPassword } from './src/lib/crypto.ts';
 import {
-  AuthRequest,
+  type AuthRequest,
   requireAuth,
   requireDesignation,
 } from './src/middleware/auth.ts';
 import {
+  canViewStaffLeave,
+  canViewStaffLogs,
+  type DashboardSummaryDTO,
   DESIGNATIONS,
   EXPENSE_CATEGORIES,
+  type ExpenseDTO,
+  isBudgetOfficer,
   MEMBER_STATUSES,
   REGULATION_CATEGORIES,
   STAFF_LOG_TYPES,
@@ -85,6 +96,63 @@ function normalizeDesignation(input: string): string {
     return 'Event Coordinator';
   }
   return trimmed;
+}
+
+function normalizeMemberStatus(input: string): string {
+  const trimmed = (input || '').trim();
+  const matched = MEMBER_STATUSES.find(
+    (st) => st.toLowerCase() === trimmed.toLowerCase()
+  );
+  return matched ?? trimmed;
+}
+
+function redactExpensesForMember(list: ExpenseDTO[]): ExpenseDTO[] {
+  return list
+    .filter((e) => Boolean(e.receiptImage))
+    .map((e) => ({
+      ...e,
+      memberName: 'Squad Receipt',
+      memberRank: '',
+      memberServiceNumber: '',
+      memberDesignation: '',
+      category: '',
+      description: '',
+      reviewerId: null,
+      reviewerName: null,
+      reviewNote: null,
+      reviewedAt: null,
+      isFlagged: false,
+      flagReason: null,
+    }));
+}
+
+function redactDashboardForMember(
+  summary: DashboardSummaryDTO,
+  canSeeLeave: boolean
+): DashboardSummaryDTO {
+  return {
+    ...summary,
+    activeStaffCount: canSeeLeave ? summary.activeStaffCount : summary.staffTotal,
+    totalAllocatedThreeMonthCents: 0,
+    totalApprovedThreeMonthCents: 0,
+    totalPendingThreeMonthCents: 0,
+    remainingThreeMonthCents: 0,
+    totalPendingCurrentMonthCents: 0,
+    remainingMonthlyCents: 0,
+    totalPendingAllTimeCents: 0,
+    remainingAllTimeCents: 0,
+    pendingApprovalCount: 0,
+    pendingContributionCount: 0,
+    flaggedExpenseCount: 0,
+    pieChartSlices: [],
+    monthlyBreakdown: [],
+    recentPendingExpenses: [],
+    pendingBudgetContributions: [],
+    upcomingEvents: summary.upcomingEvents.map((ev) => ({
+      ...ev,
+      estimatedBudgetCents: 0,
+    })),
+  };
 }
 
 function validateOptionalImageDataUrl(input: unknown): string | null | undefined {
@@ -212,6 +280,7 @@ app.post('/api/auth/claim-admin', async (req, res) => {
       });
     }
 
+    await ensurePersistentSessionSecret();
     const token = signPortalToken({
       memberId: commander.id,
       loginId: commander.loginId,
@@ -260,7 +329,7 @@ app.post('/api/auth/member-login', async (req, res) => {
     if (member.passwordHash === 'UNCLAIMED') {
       return res.status(403).json({
         error:
-          'This squad account does not have an active password yet. Contact your Commander to set a password or sign in with Google.',
+          'This squad account does not have an active password yet. Contact your Commander, Deputy Commander, or Team Leader to set a password.',
       });
     }
 
@@ -269,6 +338,7 @@ app.post('/api/auth/member-login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid Login ID or password.' });
     }
 
+    await ensurePersistentSessionSecret();
     const token = signPortalToken({
       memberId: member.id,
       loginId: member.loginId,
@@ -301,9 +371,17 @@ app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
 
 // ---------- Dashboard Route ----------
 
-app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/dashboard', requireAuth, async (req: AuthRequest, res) => {
   try {
     const summary = await getDashboardSummary();
+    const canSeeLeave = canViewStaffLeave(req.member?.designation || '');
+    const budgetAdmin = isBudgetOfficer(req.member?.designation || '');
+    if (!budgetAdmin) {
+      return res.json(redactDashboardForMember(summary, canSeeLeave));
+    }
+    if (!canSeeLeave) {
+      summary.activeStaffCount = summary.staffTotal;
+    }
     res.json(summary);
   } catch (error: any) {
     console.error('Dashboard fetch error:', error);
@@ -314,10 +392,50 @@ app.get('/api/dashboard', requireAuth, async (_req: AuthRequest, res) => {
 app.get('/api/portal/sync', requireAuth, async (req: AuthRequest, res) => {
   try {
     const syncData = await getFullPortalSyncData();
+    const designation = req.member?.designation || '';
+    const canSeeLeave = canViewStaffLeave(designation);
+    const canSeeStaffLogs = canViewStaffLogs(designation);
+    const budgetAdmin = isBudgetOfficer(designation);
+
+    const safeMembers = syncData.members.map((m) => ({
+      ...m,
+      status: canSeeLeave ? m.status : 'Restricted',
+      totalApprovedCents: budgetAdmin ? m.totalApprovedCents : 0,
+      pendingCount: budgetAdmin ? m.pendingCount : 0,
+    }));
+
+    const safeDashboard = budgetAdmin
+      ? {
+          ...syncData.dashboard,
+          activeStaffCount: canSeeLeave
+            ? syncData.dashboard.activeStaffCount
+            : syncData.dashboard.staffTotal,
+        }
+      : redactDashboardForMember(syncData.dashboard, canSeeLeave);
+
+    const safeExpenses = budgetAdmin
+      ? syncData.expenses
+      : redactExpensesForMember(syncData.expenses);
+    const safeBudgets = budgetAdmin ? syncData.budgets : [];
+    const safeEvents = budgetAdmin
+      ? syncData.events
+      : syncData.events.map((ev) => ({ ...ev, estimatedBudgetCents: 0 }));
+    const safeAllEvents = budgetAdmin
+      ? syncData.allEvents
+      : syncData.allEvents.map((ev) => ({ ...ev, estimatedBudgetCents: 0 }));
+
     res.json({
       member: req.member,
       authMode: req.authMode,
       ...syncData,
+      dashboard: safeDashboard,
+      members: safeMembers,
+      staffLogs: canSeeStaffLogs ? syncData.staffLogs : [],
+      expenses: safeExpenses,
+      budgets: safeBudgets,
+      budgetContributions: budgetAdmin ? syncData.budgetContributions : [],
+      events: safeEvents,
+      allEvents: safeAllEvents,
     });
   } catch (error: any) {
     console.error('Portal sync error:', error);
@@ -332,7 +450,16 @@ app.get('/api/members', requireAuth, async (req: AuthRequest, res) => {
     const search =
       typeof req.query.search === 'string' ? req.query.search : undefined;
     const members = await getAllMembers(search);
-    res.json({ members });
+    const designation = req.member?.designation || '';
+    const canSeeLeave = canViewStaffLeave(designation);
+    const budgetAdmin = isBudgetOfficer(designation);
+    const safeMembers = members.map((m) => ({
+      ...m,
+      status: canSeeLeave ? m.status : 'Restricted',
+      totalApprovedCents: budgetAdmin ? m.totalApprovedCents : 0,
+      pendingCount: budgetAdmin ? m.pendingCount : 0,
+    }));
+    res.json({ members: safeMembers });
   } catch (error: any) {
     console.error('Members fetch error:', error);
     res.status(500).json({ error: error.message || 'Failed to load squad members' });
@@ -382,10 +509,14 @@ app.post(
       }
 
       const validAvatar = validateOptionalImageDataUrl(avatarImage);
-      const cleanStatus =
-        typeof status === 'string' && MEMBER_STATUSES.includes(status as any)
-          ? status
+      const normalizedStatus =
+        typeof status === 'string' && status.trim()
+          ? normalizeMemberStatus(status)
           : 'Active';
+      if (!MEMBER_STATUSES.includes(normalizedStatus as any)) {
+        return res.status(400).json({ error: 'Invalid status selected.' });
+      }
+      const cleanStatus = normalizedStatus;
 
       const created = await createSquadMember({
         name,
@@ -458,7 +589,11 @@ app.patch(
       ) {
         return res.status(400).json({ error: 'Invalid designation' });
       }
-      if (status !== undefined && !MEMBER_STATUSES.includes(status)) {
+      const cleanStatus =
+        status !== undefined
+          ? normalizeMemberStatus(String(status))
+          : undefined;
+      if (cleanStatus !== undefined && !MEMBER_STATUSES.includes(cleanStatus as any)) {
         return res.status(400).json({ error: 'Invalid status' });
       }
       if (name !== undefined && (typeof name !== 'string' || name.trim().length < 2)) {
@@ -488,7 +623,7 @@ app.patch(
         serviceNumber,
         designation: cleanDesignation,
         loginId,
-        status,
+        status: cleanStatus,
         email,
         avatarImage: validAvatar,
       });
@@ -565,24 +700,29 @@ app.delete(
 
 // ---------- Staff Logbook Routes (Commander, Deputy Commander, Team Leader) ----------
 
-app.get('/api/staff-logs', requireAuth, async (req: AuthRequest, res) => {
-  try {
-    const memberIdParam = req.query.memberId;
-    let memberId: number | undefined = undefined;
-    if (typeof memberIdParam === 'string' && memberIdParam.trim() !== '') {
-      const parsed = Number(memberIdParam);
-      if (!Number.isInteger(parsed) || parsed <= 0) {
-        return res.status(400).json({ error: 'Invalid member ID filter' });
+app.get(
+  '/api/staff-logs',
+  requireAuth,
+  requireDesignation(['Commander', 'Deputy Commander', 'Team Leader']),
+  async (req: AuthRequest, res) => {
+    try {
+      const memberIdParam = req.query.memberId;
+      let memberId: number | undefined = undefined;
+      if (typeof memberIdParam === 'string' && memberIdParam.trim() !== '') {
+        const parsed = Number(memberIdParam);
+        if (!Number.isInteger(parsed) || parsed <= 0) {
+          return res.status(400).json({ error: 'Invalid member ID filter' });
+        }
+        memberId = parsed;
       }
-      memberId = parsed;
+      const logs = await getStaffLogsList(memberId);
+      res.json({ logs });
+    } catch (error: any) {
+      console.error('Staff logs fetch error:', error);
+      res.status(500).json({ error: error.message || 'Failed to load staff logs' });
     }
-    const logs = await getStaffLogsList(memberId);
-    res.json({ logs });
-  } catch (error: any) {
-    console.error('Staff logs fetch error:', error);
-    res.status(500).json({ error: error.message || 'Failed to load staff logs' });
   }
-});
+);
 
 app.post(
   '/api/staff-logs',
@@ -710,18 +850,25 @@ app.delete(
 
 app.get('/api/expenses', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const budgetAdmin = isBudgetOfficer(req.member?.designation || '');
     const status =
-      typeof req.query.status === 'string' ? req.query.status : undefined;
+      budgetAdmin && typeof req.query.status === 'string'
+        ? req.query.status
+        : undefined;
     const category =
-      typeof req.query.category === 'string' ? req.query.category : undefined;
-    const threeMonthsOnly = req.query.threeMonthsOnly === 'true';
+      budgetAdmin && typeof req.query.category === 'string'
+        ? req.query.category
+        : undefined;
+    const threeMonthsOnly = budgetAdmin && req.query.threeMonthsOnly === 'true';
 
     const list = await getExpensesList({
       status,
       category,
       threeMonthsOnly,
     });
-    res.json({ expenses: list });
+    res.json({
+      expenses: budgetAdmin ? list : redactExpensesForMember(list),
+    });
   } catch (error: any) {
     console.error('Expenses fetch error:', error);
     res.status(500).json({ error: error.message || 'Failed to load expenses' });
@@ -782,7 +929,7 @@ app.post('/api/expenses', requireAuth, async (req: AuthRequest, res) => {
 app.patch(
   '/api/expenses/:id',
   requireAuth,
-  requireDesignation(['Commander', 'Deputy Commander', 'Team Leader']),
+  requireDesignation(['Budget Officer']),
   async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
@@ -801,6 +948,24 @@ app.patch(
         receiptImage,
       } = req.body ?? {};
 
+      if (
+        title !== undefined &&
+        (typeof title !== 'string' || title.trim().length < 2)
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'Expense title must be at least 2 characters.' });
+      }
+      if (description !== undefined && typeof description !== 'string') {
+        return res.status(400).json({ error: 'Invalid description value.' });
+      }
+      if (
+        reviewNote !== undefined &&
+        reviewNote !== null &&
+        typeof reviewNote !== 'string'
+      ) {
+        return res.status(400).json({ error: 'Invalid review note value.' });
+      }
       if (
         category !== undefined &&
         !EXPENSE_CATEGORIES.includes(category as any)
@@ -823,8 +988,10 @@ app.patch(
       let amountCents: number | undefined = undefined;
       if (amountAmount !== undefined || amountDollars !== undefined) {
         const parsed = Number(amountAmount ?? amountDollars);
-        if (!Number.isFinite(parsed) || parsed <= 0) {
-          return res.status(400).json({ error: 'Amount must be greater than zero.' });
+        if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 20_000_000) {
+          return res.status(400).json({
+            error: 'Amount must be between 0.01 and 20,000,000 MVR.',
+          });
         }
         amountCents = Math.round(parsed * 100);
       }
@@ -856,7 +1023,7 @@ app.patch(
 app.delete(
   '/api/expenses/:id',
   requireAuth,
-  requireDesignation(['Commander', 'Deputy Commander', 'Team Leader']),
+  requireDesignation(['Budget Officer']),
   async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
@@ -878,12 +1045,7 @@ app.delete(
 app.patch(
   '/api/expenses/:id/review',
   requireAuth,
-  requireDesignation([
-    'Commander',
-    'Deputy Commander',
-    'Team Leader',
-    'Budget Officer',
-  ]),
+  requireDesignation(['Budget Officer']),
   async (req: AuthRequest, res) => {
     try {
       if (!req.member) {
@@ -920,45 +1082,92 @@ app.patch(
 
 // ---------- Budget Allocation Routes ----------
 
-app.get('/api/budgets', requireAuth, async (_req: AuthRequest, res) => {
-  try {
-    const budgets = await getBudgetAllocationsList();
-    res.json({ budgets });
-  } catch (error: any) {
-    console.error('Budgets fetch error:', error);
-    res.status(500).json({ error: error.message || 'Failed to fetch budgets' });
+app.get(
+  '/api/budgets',
+  requireAuth,
+  requireDesignation(['Budget Officer']),
+  async (_req: AuthRequest, res) => {
+    try {
+      const budgets = await getBudgetAllocationsList();
+      res.json({ budgets });
+    } catch (error: any) {
+      console.error('Budgets fetch error:', error);
+      res.status(500).json({ error: error.message || 'Failed to fetch budgets' });
+    }
   }
-});
+);
 
 app.put(
   '/api/budgets',
   requireAuth,
-  requireDesignation([
-    'Commander',
-    'Deputy Commander',
-    'Team Leader',
-    'Budget Officer',
-  ]),
+  requireDesignation(['Budget Officer']),
   async (req: AuthRequest, res) => {
     try {
-      const { category, threeMonthBudgetMvr, threeMonthBudgetDollars } =
-        req.body ?? {};
-      const parsed = Number(threeMonthBudgetMvr ?? threeMonthBudgetDollars);
+      const {
+        category,
+        threeMonthBudgetMvr,
+        threeMonthBudgetDollars,
+        monthlyBudgetMvr,
+        allTimeBudgetMvr,
+      } = req.body ?? {};
+
       if (
         typeof category !== 'string' ||
-        !EXPENSE_CATEGORIES.includes(category as any) ||
-        !Number.isFinite(parsed) ||
-        parsed < 0
+        !EXPENSE_CATEGORIES.includes(category as any)
       ) {
         return res.status(400).json({
-          error: 'Valid category and non-negative MVR budget are required.',
+          error: 'Valid category is required.',
         });
       }
 
-      const updated = await upsertBudgetAllocation(
-        category,
-        Math.round(parsed * 100)
-      );
+      const rawThreeMonth = threeMonthBudgetMvr ?? threeMonthBudgetDollars;
+      const updates: {
+        threeMonthBudgetCents?: number;
+        monthlyBudgetCents?: number;
+        allTimeBudgetCents?: number;
+      } = {};
+
+      if (rawThreeMonth !== undefined) {
+        const parsed = Number(rawThreeMonth);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 20_000_000) {
+          return res.status(400).json({
+            error: '3-month MVR budget must be between 0 and 20,000,000 MVR.',
+          });
+        }
+        updates.threeMonthBudgetCents = Math.round(parsed * 100);
+      }
+
+      if (monthlyBudgetMvr !== undefined) {
+        const parsed = Number(monthlyBudgetMvr);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 20_000_000) {
+          return res.status(400).json({
+            error: 'Monthly MVR budget must be between 0 and 20,000,000 MVR.',
+          });
+        }
+        updates.monthlyBudgetCents = Math.round(parsed * 100);
+      }
+
+      if (allTimeBudgetMvr !== undefined) {
+        const parsed = Number(allTimeBudgetMvr);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 20_000_000) {
+          return res.status(400).json({
+            error: 'All-time MVR budget must be between 0 and 20,000,000 MVR.',
+          });
+        }
+        updates.allTimeBudgetCents = Math.round(parsed * 100);
+      }
+
+      if (
+        updates.threeMonthBudgetCents === undefined &&
+        updates.monthlyBudgetCents === undefined &&
+        updates.allTimeBudgetCents === undefined
+      ) {
+        return res.status(400).json({
+          error: 'At least one non-negative MVR budget amount is required.',
+        });
+      }
+
+      const updated = await upsertBudgetAllocation(category, updates);
       res.json({ budget: updated });
     } catch (error: any) {
       console.error('Update budget error:', error);
@@ -967,12 +1176,173 @@ app.put(
   }
 );
 
+// ---------- Staff Budget Contributions & Member Budget Receipt Routes ----------
+
+app.get(
+  '/api/budget-contributions',
+  requireAuth,
+  requireDesignation(['Budget Officer']),
+  async (_req: AuthRequest, res) => {
+    try {
+      const contributions = await getBudgetContributionsList();
+      res.json({ contributions });
+    } catch (error: any) {
+      console.error('Budget contributions fetch error:', error);
+      res
+        .status(500)
+        .json({ error: error.message || 'Failed to load budget contributions' });
+    }
+  }
+);
+
+app.post(
+  '/api/budget-contributions',
+  requireAuth,
+  async (req: AuthRequest, res) => {
+    try {
+      if (!req.member) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      const {
+        memberId,
+        category,
+        amountMvr,
+        contributionDate,
+        note,
+        receiptImage,
+        addToBudgetTotals,
+      } = req.body ?? {};
+
+      const parsedMemberId = Number(memberId ?? req.member.id);
+      const parsedAmount = Number(amountMvr);
+
+      if (
+        !Number.isInteger(parsedMemberId) ||
+        parsedMemberId <= 0 ||
+        typeof category !== 'string' ||
+        !EXPENSE_CATEGORIES.includes(category as any) ||
+        !Number.isFinite(parsedAmount) ||
+        parsedAmount <= 0 ||
+        parsedAmount > 20_000_000 ||
+        typeof contributionDate !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(contributionDate)
+      ) {
+        return res.status(400).json({
+          error:
+            'Valid staff member, category, positive MVR amount, and YYYY-MM-DD date are required.',
+        });
+      }
+
+      const targetMember = await getMemberById(parsedMemberId);
+      if (!targetMember) {
+        return res.status(404).json({ error: 'Selected staff member not found.' });
+      }
+
+      const budgetAdmin = isBudgetOfficer(req.member.designation);
+      const validReceipt = validateOptionalImageDataUrl(receiptImage);
+      if (!budgetAdmin && !validReceipt) {
+        return res.status(400).json({
+          error:
+            'Please attach a receipt image when uploading a receipt to the budget.',
+        });
+      }
+
+      const created = await createBudgetContribution({
+        memberId: parsedMemberId,
+        category,
+        amountCents: Math.round(parsedAmount * 100),
+        contributionDate,
+        note: typeof note === 'string' ? note : '',
+        receiptImage: validReceipt ?? null,
+        status: budgetAdmin ? 'Approved' : 'Pending',
+        addToBudgetTotals: budgetAdmin ? addToBudgetTotals !== false : false,
+        recordedById: req.member.id,
+      });
+
+      res.status(201).json({ contribution: created });
+    } catch (error: any) {
+      console.error('Create budget contribution error:', error);
+      res
+        .status(400)
+        .json({ error: error.message || 'Failed to upload staff budget contribution' });
+    }
+  }
+);
+
+app.patch(
+  '/api/budget-contributions/:id/review',
+  requireAuth,
+  requireDesignation(['Budget Officer']),
+  async (req: AuthRequest, res) => {
+    try {
+      if (!req.member) {
+        return res.status(401).json({ error: 'Unauthorized' });
+      }
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Invalid contribution ID' });
+      }
+      const { decision, reviewNote } = req.body ?? {};
+      if (decision !== 'Approved' && decision !== 'Rejected') {
+        return res
+          .status(400)
+          .json({ error: 'Decision must be Approved or Rejected.' });
+      }
+
+      const updated = await reviewBudgetContribution(
+        id,
+        req.member.id,
+        decision,
+        typeof reviewNote === 'string' ? reviewNote : undefined
+      );
+      if (!updated) {
+        return res.status(404).json({ error: 'Budget contribution not found' });
+      }
+      res.json({ contribution: updated });
+    } catch (error: any) {
+      console.error('Review budget contribution error:', error);
+      res
+        .status(400)
+        .json({ error: error.message || 'Failed to review budget contribution' });
+    }
+  }
+);
+
+app.delete(
+  '/api/budget-contributions/:id',
+  requireAuth,
+  requireDesignation(['Budget Officer']),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Invalid contribution ID' });
+      }
+      const deleted = await deleteBudgetContribution(id);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Budget contribution not found' });
+      }
+      res.json({ success: true });
+    } catch (error: any) {
+      console.error('Delete budget contribution error:', error);
+      res
+        .status(500)
+        .json({ error: error.message || 'Failed to remove budget contribution' });
+    }
+  }
+);
+
 // ---------- Upcoming Events Routes ----------
 
-app.get('/api/events', requireAuth, async (_req: AuthRequest, res) => {
+app.get('/api/events', requireAuth, async (req: AuthRequest, res) => {
   try {
     const events = await getUpcomingEventsList();
-    res.json({ events });
+    const budgetAdmin = isBudgetOfficer(req.member?.designation || '');
+    res.json({
+      events: budgetAdmin
+        ? events
+        : events.map((ev) => ({ ...ev, estimatedBudgetCents: 0 })),
+    });
   } catch (error: any) {
     console.error('Events fetch error:', error);
     res.status(500).json({ error: error.message || 'Failed to load events' });
@@ -1017,6 +1387,7 @@ app.post(
 
       const validPriority =
         priority === 'High' || priority === 'Critical' ? priority : 'Standard';
+      const budgetAdmin = isBudgetOfficer(req.member?.designation || '');
 
       const created = await createSquadEvent({
         title,
@@ -1027,12 +1398,14 @@ app.post(
           coordinatorId && Number.isInteger(Number(coordinatorId))
             ? Number(coordinatorId)
             : req.member?.id ?? null,
-        estimatedBudgetCents: Math.max(
-          0,
-          Math.round(
-            (Number(estimatedBudgetMvr ?? estimatedBudgetDollars) || 0) * 100
-          )
-        ),
+        estimatedBudgetCents: budgetAdmin
+          ? Math.max(
+              0,
+              Math.round(
+                (Number(estimatedBudgetMvr ?? estimatedBudgetDollars) || 0) * 100
+              )
+            )
+          : 0,
         description: typeof description === 'string' ? description : '',
         priority: validPriority,
       });
@@ -1083,6 +1456,7 @@ app.patch(
         priority === 'High' || priority === 'Critical' || priority === 'Standard'
           ? priority
           : undefined;
+      const budgetAdmin = isBudgetOfficer(req.member?.designation || '');
 
       const updated = await updateSquadEvent(id, {
         title,
@@ -1096,7 +1470,8 @@ app.patch(
               : null
             : undefined,
         estimatedBudgetCents:
-          estimatedBudgetMvr !== undefined || estimatedBudgetDollars !== undefined
+          budgetAdmin &&
+          (estimatedBudgetMvr !== undefined || estimatedBudgetDollars !== undefined)
             ? Math.max(
                 0,
                 Math.round(
@@ -1111,10 +1486,43 @@ app.patch(
       if (!updated) {
         return res.status(404).json({ error: 'Event not found' });
       }
-      res.json({ event: updated });
+      res.json({
+        event: budgetAdmin ? updated : { ...updated, estimatedBudgetCents: 0 },
+      });
     } catch (error: any) {
       console.error('Update event error:', error);
       res.status(500).json({ error: error.message || 'Failed to update event' });
+    }
+  }
+);
+
+app.patch(
+  '/api/events/:id/budget',
+  requireAuth,
+  requireDesignation(['Budget Officer']),
+  async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return res.status(400).json({ error: 'Invalid event ID' });
+      }
+      const { estimatedBudgetMvr, estimatedBudgetDollars } = req.body ?? {};
+      const parsed = Number(estimatedBudgetMvr ?? estimatedBudgetDollars);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 20_000_000) {
+        return res.status(400).json({
+          error: 'Estimated budget must be between 0 and 20,000,000 MVR.',
+        });
+      }
+      const updated = await updateSquadEventBudget(id, Math.round(parsed * 100));
+      if (!updated) {
+        return res.status(404).json({ error: 'Event not found' });
+      }
+      res.json({ event: updated });
+    } catch (error: any) {
+      console.error('Update event budget error:', error);
+      res
+        .status(500)
+        .json({ error: error.message || 'Failed to update event budget' });
     }
   }
 );
@@ -1551,6 +1959,10 @@ app.post(
   }
 );
 
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok' });
+});
+
 // Return structured JSON 404 for unknown API routes rather than falling through to SPA HTML
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found' });
@@ -1559,7 +1971,7 @@ app.use('/api', (_req, res) => {
 // ---------- Vite / Static Serving ----------
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {

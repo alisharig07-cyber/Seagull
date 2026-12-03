@@ -3,6 +3,7 @@
   "appId": "1:305352592348:web:34fbe528f1eb22145f5d19",
   "apiKey": "AIzaSyBnlAnPpZqIkzDHV6Ribc8AHmpgd3Fsigs",
   "authDomain": "optical-envelope-rdrm3.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-seagull-432dff89-1a93-44ea-833a-d40b1441d75e",
   "storageBucket": "optical-envelope-rdrm3.firebasestorage.app",
   "messagingSenderId": "305352592348",
   "measurementId": "",

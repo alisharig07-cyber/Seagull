@@ -79,6 +79,7 @@ export function exportCompleteLogsPdf(params: {
   staffLogs: StaffLogDTO[];
   eventReviews?: EventReviewReportDTO[];
   regulations?: RegulationDTO[];
+  includeStaffLogs?: boolean;
 }) {
   const {
     summary,
@@ -88,6 +89,7 @@ export function exportCompleteLogsPdf(params: {
     staffLogs,
     eventReviews = [],
     regulations = [],
+    includeStaffLogs = false,
   } = params;
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
 
@@ -98,23 +100,72 @@ export function exportCompleteLogsPdf(params: {
   );
 
   let y = 34;
-  y = addSectionTitle(doc, y, '1. 3-Month Budget Allocation & Utilization (MVR)');
+  y = addSectionTitle(
+    doc,
+    y,
+    '1. All-Time, 3-Month & Monthly Budget Allocation Overview (MVR)'
+  );
+
+  autoTable(doc, {
+    startY: y,
+    head: [
+      [
+        'Budget Scope',
+        'Allocated Budget (MVR)',
+        'Approved Spent (MVR)',
+        'Pending Review (MVR)',
+        'Remaining (MVR)',
+      ],
+    ],
+    body: [
+      [
+        'All-Time Total Budget',
+        formatCurrency(summary.totalAllocatedAllTimeCents),
+        formatCurrency(summary.totalApprovedAllTimeCents),
+        formatCurrency(summary.totalPendingAllTimeCents),
+        formatCurrency(summary.remainingAllTimeCents),
+      ],
+      [
+        `3-Month Squad Budget (${summary.windowLabel})`,
+        formatCurrency(summary.totalAllocatedThreeMonthCents),
+        formatCurrency(summary.totalApprovedThreeMonthCents),
+        formatCurrency(summary.totalPendingThreeMonthCents),
+        formatCurrency(summary.remainingThreeMonthCents),
+      ],
+      [
+        `Monthly Total Budget (${summary.currentMonthLabel})`,
+        formatCurrency(summary.totalAllocatedMonthlyCents),
+        formatCurrency(summary.totalApprovedCurrentMonthCents),
+        formatCurrency(summary.totalPendingCurrentMonthCents),
+        formatCurrency(summary.remainingMonthlyCents),
+      ],
+    ],
+    theme: 'grid',
+    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8.5 },
+    styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.5 },
+  });
+
+  y = ((doc as any).lastAutoTable?.finalY ?? y) + 6;
 
   autoTable(doc, {
     startY: y,
     head: [
       [
         'Category',
+        'Monthly Budget',
         '3-Mo Allocated',
-        'Approved Spent',
-        'Pending Review',
-        'Remaining',
-        'Share %',
+        'All-Time Budget',
+        '3-Mo Approved Spent',
+        '3-Mo Pending',
+        '3-Mo Remaining',
+        '3-Mo Share %',
       ],
     ],
     body: summary.pieChartSlices.map((s) => [
       s.category,
+      formatCurrency(s.monthlyBudgetCents),
       formatCurrency(s.allocatedCents),
+      formatCurrency(s.allTimeBudgetCents),
       formatCurrency(s.spentCents),
       formatCurrency(s.pendingCents),
       formatCurrency(s.remainingCents),
@@ -123,7 +174,9 @@ export function exportCompleteLogsPdf(params: {
     foot: [
       [
         'TOTAL',
+        formatCurrency(summary.totalAllocatedMonthlyCents),
         formatCurrency(summary.totalAllocatedThreeMonthCents),
+        formatCurrency(summary.totalAllocatedAllTimeCents),
         formatCurrency(summary.totalApprovedThreeMonthCents),
         formatCurrency(summary.totalPendingThreeMonthCents),
         formatCurrency(summary.remainingThreeMonthCents),
@@ -131,9 +184,9 @@ export function exportCompleteLogsPdf(params: {
       ],
     ],
     theme: 'grid',
-    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8.5 },
-    footStyles: { fillColor: LIGHT_BLUE, textColor: NAVY, fontStyle: 'bold', fontSize: 8.5 },
-    styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.5 },
+    headStyles: { fillColor: BLUE, textColor: 255, fontSize: 8 },
+    footStyles: { fillColor: LIGHT_BLUE, textColor: NAVY, fontStyle: 'bold', fontSize: 8 },
+    styles: { fontSize: 7.5, textColor: SLATE_TEXT, cellPadding: 2.2 },
   });
 
   y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
@@ -186,40 +239,42 @@ export function exportCompleteLogsPdf(params: {
     },
   });
 
-  y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
-  y = addSectionTitle(
-    doc,
-    y,
-    `3. Staff Roster & Personnel Logbook Entries (${members.length} Staff · ${staffLogs.length} Logs)`
-  );
+  if (includeStaffLogs) {
+    y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
+    y = addSectionTitle(
+      doc,
+      y,
+      `3. Staff Roster & Personnel Logbook Entries (${members.length} Staff · ${staffLogs.length} Logs)`
+    );
 
-  autoTable(doc, {
-    startY: y,
-    head: [
-      [
-        'Date',
-        'Staff Member',
-        'Service No',
-        'Log Type',
-        'Entry Title & Full Details',
-        'Recorded By',
+    autoTable(doc, {
+      startY: y,
+      head: [
+        [
+          'Date',
+          'Staff Member',
+          'Service No',
+          'Log Type',
+          'Entry Title & Full Details',
+          'Recorded By',
+        ],
       ],
-    ],
-    body:
-      staffLogs.length > 0
-        ? staffLogs.map((l) => [
-            l.logDate,
-            `${l.memberRank} ${l.memberName}`,
-            l.memberServiceNumber,
-            l.logType,
-            `${l.title}\n${l.details}`,
-            l.authorName || 'System',
-          ])
-        : [['—', '—', '—', '—', 'No staff logbook entries recorded yet', '—']],
-    theme: 'striped',
-    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
-    styles: { fontSize: 7.5, textColor: SLATE_TEXT, cellPadding: 2, overflow: 'linebreak' },
-  });
+      body:
+        staffLogs.length > 0
+          ? staffLogs.map((l) => [
+              l.logDate,
+              `${l.memberRank} ${l.memberName}`,
+              l.memberServiceNumber,
+              l.logType,
+              `${l.title}\n${l.details}`,
+              l.authorName || 'System',
+            ])
+          : [['—', '—', '—', '—', 'No staff logbook entries recorded yet', '—']],
+      theme: 'striped',
+      headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
+      styles: { fontSize: 7.5, textColor: SLATE_TEXT, cellPadding: 2, overflow: 'linebreak' },
+    });
+  }
 
   y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
   y = addSectionTitle(doc, y, `4. Squad Event Logs (${events.length} Scheduled)`);
@@ -387,88 +442,97 @@ export function exportExpensesLogsPdf(expenses: ExpenseDTO[], filterLabel = 'All
 
 export function exportAllStaffAndLogsPdf(
   members: SquadMemberDTO[],
-  staffLogs: StaffLogDTO[]
+  staffLogs: StaffLogDTO[],
+  includeLeaveStatus = false,
+  includeStaffLogs = false,
+  includeBudgetMetrics = false
 ) {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   addHeaderBanner(
     doc,
-    'Squad Staff Roster & Personnel Logbook',
-    `${members.length} Personnel · ${staffLogs.length} Log Entries`
+    includeStaffLogs
+      ? 'Squad Staff Roster & Personnel Logbook'
+      : 'Squad Staff Roster',
+    includeStaffLogs
+      ? `${members.length} Personnel · ${staffLogs.length} Log Entries`
+      : `${members.length} Personnel`
   );
 
   let y = 34;
   y = addSectionTitle(doc, y, '1. Squad Personnel Roster');
 
+  const headRow: string[] = ['Service No', 'Rank & Name', 'Designation'];
+  if (includeLeaveStatus) headRow.push('Leave / Status');
+  headRow.push('Login ID', 'Email');
+  if (includeBudgetMetrics) headRow.push('Approved Spend (MVR)', 'Pending');
+
   autoTable(doc, {
     startY: y,
-    head: [
-      [
-        'Service No',
-        'Rank & Name',
-        'Designation',
-        'Status',
-        'Login ID',
-        'Email',
-        'Approved Spend (MVR)',
-        'Pending',
-      ],
-    ],
-    body: members.map((m) => [
-      m.serviceNumber,
-      `${m.rank} ${m.name}`,
-      m.designation,
-      m.status,
-      m.loginId,
-      m.email || '—',
-      formatCurrency(m.totalApprovedCents),
-      String(m.pendingCount),
-    ]),
+    head: [headRow],
+    body: members.map((m) => {
+      const row: string[] = [
+        m.serviceNumber,
+        `${m.rank} ${m.name}`,
+        m.designation,
+      ];
+      if (includeLeaveStatus) row.push(m.status);
+      row.push(m.loginId, m.email || '—');
+      if (includeBudgetMetrics) {
+        row.push(formatCurrency(m.totalApprovedCents), String(m.pendingCount));
+      }
+      return row;
+    }),
     theme: 'grid',
     headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
     styles: { fontSize: 7.5, textColor: SLATE_TEXT, cellPadding: 2.2 },
   });
 
-  y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
-  y = addSectionTitle(doc, y, '2. All Staff Logbook Entries');
+  if (includeStaffLogs) {
+    y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
+    y = addSectionTitle(doc, y, '2. All Staff Logbook Entries');
 
-  autoTable(doc, {
-    startY: y,
-    head: [
-      [
-        'Log ID',
-        'Date',
-        'Staff Member',
-        'Service No',
-        'Type',
-        'Title & Details',
-        'Recorded By',
+    autoTable(doc, {
+      startY: y,
+      head: [
+        [
+          'Log ID',
+          'Date',
+          'Staff Member',
+          'Service No',
+          'Type',
+          'Title & Details',
+          'Recorded By',
+        ],
       ],
-    ],
-    body:
-      staffLogs.length > 0
-        ? staffLogs.map((l) => [
-            `#${l.id}`,
-            l.logDate,
-            `${l.memberRank} ${l.memberName}`,
-            l.memberServiceNumber,
-            l.logType,
-            `${l.title}\n${l.details}`,
-            l.authorName || 'System',
-          ])
-        : [['—', '—', '—', '—', '—', 'No staff log entries recorded', '—']],
-    theme: 'striped',
-    headStyles: { fillColor: BLUE, textColor: 255, fontSize: 8 },
-    styles: { fontSize: 7.5, textColor: SLATE_TEXT, cellPadding: 2.2, overflow: 'linebreak' },
-  });
+      body:
+        staffLogs.length > 0
+          ? staffLogs.map((l) => [
+              `#${l.id}`,
+              l.logDate,
+              `${l.memberRank} ${l.memberName}`,
+              l.memberServiceNumber,
+              l.logType,
+              `${l.title}\n${l.details}`,
+              l.authorName || 'System',
+            ])
+          : [['—', '—', '—', '—', '—', 'No staff log entries recorded', '—']],
+      theme: 'striped',
+      headStyles: { fillColor: BLUE, textColor: 255, fontSize: 8 },
+      styles: { fontSize: 7.5, textColor: SLATE_TEXT, cellPadding: 2.2, overflow: 'linebreak' },
+    });
+  }
 
   addPageFooters(doc);
-  doc.save(`seagull-staff-logs-${new Date().toISOString().slice(0, 10)}.pdf`);
+  doc.save(`seagull-staff-roster-${new Date().toISOString().slice(0, 10)}.pdf`);
 }
 
 export function exportStaffMemberDetailPdf(
   member: SquadMemberDTO,
   memberLogs: StaffLogDTO[],
-  memberExpenses: ExpenseDTO[]
+  memberExpenses: ExpenseDTO[],
+  includeLeaveStatus = false,
+  includeStaffLogs = false,
+  includeExpenses = false
 ) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   addHeaderBanner(
@@ -480,20 +544,28 @@ export function exportStaffMemberDetailPdf(
   let y = 34;
   y = addSectionTitle(doc, y, '1. Personnel Profile Summary');
 
+  const summaryBody: string[][] = [
+    ['Full Name', member.name, 'Rank', member.rank],
+    ['Service Number', member.serviceNumber, 'Designation', member.designation],
+    ...(includeLeaveStatus
+      ? [['Leave / Status', member.status, 'Portal Login ID', member.loginId]]
+      : [['Portal Login ID', member.loginId, 'Credentials', member.hasPassword ? 'Active' : 'Not Set']]),
+    ...(includeLeaveStatus
+      ? [['Email', member.email || 'Not linked', 'Credentials', member.hasPassword ? 'Active' : 'Not Set']]
+      : [['Email', member.email || 'Not linked', 'Service Number', member.serviceNumber]]),
+  ];
+  if (includeExpenses) {
+    summaryBody.push([
+      'Approved Spend',
+      formatCurrency(member.totalApprovedCents),
+      'Pending Requests',
+      String(member.pendingCount),
+    ]);
+  }
+
   autoTable(doc, {
     startY: y,
-    body: [
-      ['Full Name', member.name, 'Rank', member.rank],
-      ['Service Number', member.serviceNumber, 'Designation', member.designation],
-      ['Status', member.status, 'Portal Login ID', member.loginId],
-      ['Email', member.email || 'Not linked', 'Credentials', member.hasPassword ? 'Active' : 'Not Set'],
-      [
-        'Approved Spend',
-        formatCurrency(member.totalApprovedCents),
-        'Pending Requests',
-        String(member.pendingCount),
-      ],
-    ],
+    body: summaryBody,
     theme: 'grid',
     styles: { fontSize: 8.5, textColor: SLATE_TEXT, cellPadding: 2.5 },
     columnStyles: {
@@ -504,46 +576,50 @@ export function exportStaffMemberDetailPdf(
     },
   });
 
-  y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
-  y = addSectionTitle(doc, y, `2. Staff Log Entries (${memberLogs.length})`);
+  if (includeStaffLogs) {
+    y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
+    y = addSectionTitle(doc, y, `2. Staff Log Entries (${memberLogs.length})`);
 
-  autoTable(doc, {
-    startY: y,
-    head: [['Date', 'Type', 'Title & Details', 'Recorded By']],
-    body:
-      memberLogs.length > 0
-        ? memberLogs.map((l) => [
-            l.logDate,
-            l.logType,
-            `${l.title}\n${l.details}`,
-            l.authorName || 'System',
-          ])
-        : [['—', '—', 'No staff log entries recorded for this member', '—']],
-    theme: 'striped',
-    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
-    styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.2, overflow: 'linebreak' },
-  });
+    autoTable(doc, {
+      startY: y,
+      head: [['Date', 'Type', 'Title & Details', 'Recorded By']],
+      body:
+        memberLogs.length > 0
+          ? memberLogs.map((l) => [
+              l.logDate,
+              l.logType,
+              `${l.title}\n${l.details}`,
+              l.authorName || 'System',
+            ])
+          : [['—', '—', 'No staff log entries recorded for this member', '—']],
+      theme: 'striped',
+      headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
+      styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.2, overflow: 'linebreak' },
+    });
+  }
 
-  y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
-  y = addSectionTitle(doc, y, `3. Member Expense Logs (${memberExpenses.length})`);
+  if (includeExpenses) {
+    y = ((doc as any).lastAutoTable?.finalY ?? y) + 10;
+    y = addSectionTitle(doc, y, `3. Member Expense Logs (${memberExpenses.length})`);
 
-  autoTable(doc, {
-    startY: y,
-    head: [['Date', 'Expense & Notes', 'Category', 'Amount (MVR)', 'Status']],
-    body:
-      memberExpenses.length > 0
-        ? memberExpenses.map((e) => [
-            e.expenseDate,
-            e.description ? `${e.title}\n${e.description}` : e.title,
-            e.category,
-            formatCurrency(e.amountCents),
-            e.status,
-          ])
-        : [['—', 'No expense logs submitted by this member', '—', '—', '—']],
-    theme: 'striped',
-    headStyles: { fillColor: BLUE, textColor: 255, fontSize: 8 },
-    styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.2, overflow: 'linebreak' },
-  });
+    autoTable(doc, {
+      startY: y,
+      head: [['Date', 'Expense & Notes', 'Category', 'Amount (MVR)', 'Status']],
+      body:
+        memberExpenses.length > 0
+          ? memberExpenses.map((e) => [
+              e.expenseDate,
+              e.description ? `${e.title}\n${e.description}` : e.title,
+              e.category,
+              formatCurrency(e.amountCents),
+              e.status,
+            ])
+          : [['—', 'No expense logs submitted by this member', '—', '—', '—']],
+      theme: 'striped',
+      headStyles: { fillColor: BLUE, textColor: 255, fontSize: 8 },
+      styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.2, overflow: 'linebreak' },
+    });
+  }
 
   addPageFooters(doc);
   doc.save(
@@ -698,4 +774,33 @@ export function exportRegulationsPdf(regulations: RegulationDTO[]) {
 
   addPageFooters(doc);
   doc.save(`seagull-regulations-${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
+export function exportStaffLeavePdf(members: SquadMemberDTO[]) {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  addHeaderBanner(
+    doc,
+    'Staff Leave Details & Duty Availability',
+    `${members.length} Personnel`
+  );
+
+  autoTable(doc, {
+    startY: 32,
+    head: [['Service No', 'Rank & Name', 'Designation', 'Leave / Duty Status']],
+    body:
+      members.length > 0
+        ? members.map((m) => [
+            m.serviceNumber,
+            `${m.rank} ${m.name}`,
+            m.designation,
+            m.status,
+          ])
+        : [['—', 'No personnel records', '—', '—']],
+    theme: 'grid',
+    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8.5 },
+    styles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 2.5 },
+  });
+
+  addPageFooters(doc);
+  doc.save(`seagull-staff-leave-${new Date().toISOString().slice(0, 10)}.pdf`);
 }

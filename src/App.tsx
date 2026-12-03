@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut } from 'firebase/auth';
 import {
   Calendar,
+  CalendarClock,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -12,12 +12,15 @@ import {
   X,
   AlertCircle,
 } from 'lucide-react';
-import { auth } from './lib/firebase';
-import { apiFetch } from './lib/api';
+import { ApiError, apiFetch } from './lib/api';
 import {
+  BudgetAllocationDTO,
+  BudgetContributionDTO,
+  canViewStaffLeave,
   DashboardSummaryDTO,
   EventReviewReportDTO,
   ExpenseDTO,
+  isBudgetOfficer,
   RegulationDTO,
   SquadEventDTO,
   SquadMemberDTO,
@@ -26,11 +29,12 @@ import {
 import { AuthGate } from './components/AuthGate';
 import { DashboardView } from './components/DashboardView';
 import { StaffRosterView } from './components/StaffRosterView';
+import { StaffLeaveView } from './components/StaffLeaveView';
 import { ExpensesView } from './components/ExpensesView';
 import { EventsView } from './components/EventsView';
 import { RegulationsView } from './components/RegulationsView';
 
-type TabKey = 'dashboard' | 'staff' | 'expenses' | 'events' | 'regulations';
+type TabKey = 'dashboard' | 'staff' | 'leave' | 'expenses' | 'events' | 'regulations';
 
 interface AuthenticatedMember {
   id: number;
@@ -44,16 +48,21 @@ interface AuthenticatedMember {
   status: string;
 }
 
-interface BudgetRow {
-  category: string;
-  threeMonthBudgetCents: number;
+const PORTAL_TOKEN_KEY = 'seagull_portal_token';
+
+function readStoredToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(PORTAL_TOKEN_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [needsCommanderSetup, setNeedsCommanderSetup] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
-  const [authMode, setAuthMode] = useState<'firebase' | 'portal' | null>(null);
+  const [token, setToken] = useState<string | null>(() => readStoredToken());
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [currentMember, setCurrentMember] = useState<AuthenticatedMember | null>(
     null
   );
@@ -65,7 +74,10 @@ export default function App() {
   const [members, setMembers] = useState<SquadMemberDTO[]>([]);
   const [staffLogs, setStaffLogs] = useState<StaffLogDTO[]>([]);
   const [expenses, setExpenses] = useState<ExpenseDTO[]>([]);
-  const [budgets, setBudgets] = useState<BudgetRow[]>([]);
+  const [budgets, setBudgets] = useState<BudgetAllocationDTO[]>([]);
+  const [budgetContributions, setBudgetContributions] = useState<
+    BudgetContributionDTO[]
+  >([]);
   const [events, setEvents] = useState<SquadEventDTO[]>([]);
   const [allEvents, setAllEvents] = useState<SquadEventDTO[]>([]);
   const [eventReviews, setEventReviews] = useState<EventReviewReportDTO[]>([]);
@@ -76,9 +88,7 @@ export default function App() {
   const [bannerError, setBannerError] = useState<string | null>(null);
 
   const tokenRef = useRef<string | null>(token);
-  const authModeRef = useRef<'firebase' | 'portal' | null>(authMode);
   tokenRef.current = token;
-  authModeRef.current = authMode;
 
   const loadBootstrapStatus = useCallback(async () => {
     try {
@@ -92,6 +102,24 @@ export default function App() {
     }
   }, []);
 
+  const clearExpiredSession = useCallback(
+    (notice = 'Your session expired or was reset. Please sign in again.') => {
+      try {
+        window.sessionStorage.removeItem(PORTAL_TOKEN_KEY);
+      } catch {
+        // Ignore storage errors
+      }
+      setToken(null);
+      setCurrentMember(null);
+      setDashboard(null);
+      setBannerError(null);
+      setActiveTab('dashboard');
+      setSessionNotice(notice);
+      loadBootstrapStatus();
+    },
+    [loadBootstrapStatus]
+  );
+
   const loadAllPortalData = useCallback(
     async (activeToken: string, isBackground = false) => {
       if (!activeToken) return;
@@ -100,12 +128,12 @@ export default function App() {
       try {
         const sync = await apiFetch<{
           member: AuthenticatedMember;
-          authMode: 'firebase' | 'portal';
           dashboard: DashboardSummaryDTO;
           members: SquadMemberDTO[];
           staffLogs: StaffLogDTO[];
           expenses: ExpenseDTO[];
-          budgets: BudgetRow[];
+          budgets: BudgetAllocationDTO[];
+          budgetContributions?: BudgetContributionDTO[];
           events: SquadEventDTO[];
           allEvents?: SquadEventDTO[];
           eventReviews?: EventReviewReportDTO[];
@@ -113,18 +141,22 @@ export default function App() {
         }>('/api/portal/sync', activeToken);
 
         setCurrentMember(sync.member);
-        setAuthMode(sync.authMode);
         setDashboard(sync.dashboard);
         setMembers(sync.members);
         setStaffLogs(sync.staffLogs);
         setExpenses(sync.expenses);
         setBudgets(sync.budgets);
+        setBudgetContributions(sync.budgetContributions ?? []);
         setEvents(sync.events);
         setAllEvents(sync.allEvents ?? sync.events);
         setEventReviews(sync.eventReviews ?? []);
         setRegulations(sync.regulations ?? []);
         setBannerError(null);
       } catch (err: any) {
+        if (err instanceof ApiError && err.status === 401) {
+          clearExpiredSession();
+          return;
+        }
         const isTransientNetwork =
           err instanceof TypeError ||
           (err instanceof Error && /failed to fetch|network/i.test(err.message));
@@ -139,64 +171,49 @@ export default function App() {
         setRefreshing(false);
       }
     },
-    []
+    [clearExpiredSession]
   );
 
   useEffect(() => {
-    loadBootstrapStatus();
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      if (user) {
-        try {
-          const idToken = await user.getIdToken();
-          setToken(idToken);
-          setAuthMode('firebase');
-        } catch {
-          // Ignore token retrieval errors
-        }
-      }
-      setAuthReady(true);
-    });
-    return () => unsub();
+    loadBootstrapStatus().finally(() => setAuthReady(true));
   }, [loadBootstrapStatus]);
 
-  const isAuthenticated = Boolean(token);
-
   useEffect(() => {
-    if (!isAuthenticated || !tokenRef.current) return;
-    loadAllPortalData(tokenRef.current);
+    if (!token) return;
+    loadAllPortalData(token);
 
-    const timer = setInterval(async () => {
-      let currentToken = tokenRef.current;
-      if (!currentToken) return;
-
-      if (authModeRef.current === 'firebase' && auth.currentUser) {
-        try {
-          const freshToken = await auth.currentUser.getIdToken();
-          if (freshToken && freshToken !== currentToken) {
-            currentToken = freshToken;
-            setToken(freshToken);
-          }
-        } catch {
-          // Keep current token
-        }
-      }
-
+    const timer = setInterval(() => {
+      const currentToken = tokenRef.current;
       if (currentToken) {
         loadAllPortalData(currentToken, true);
       }
     }, 15000);
 
     return () => clearInterval(timer);
-  }, [isAuthenticated, loadAllPortalData]);
+  }, [token, loadAllPortalData]);
 
-  const handleSignOut = async () => {
-    if (authMode === 'firebase') {
-      await signOut(auth).catch(() => {});
+  useEffect(() => {
+    if (
+      activeTab === 'leave' &&
+      currentMember &&
+      !canViewStaffLeave(currentMember.designation)
+    ) {
+      setActiveTab('dashboard');
+    }
+  }, [activeTab, currentMember]);
+
+  const handleSignOut = () => {
+    try {
+      window.sessionStorage.removeItem(PORTAL_TOKEN_KEY);
+    } catch {
+      // Ignore storage errors
     }
     setToken(null);
-    setAuthMode(null);
+    setSessionNotice(null);
     setCurrentMember(null);
     setDashboard(null);
+    setBannerError(null);
+    setActiveTab('dashboard');
     loadBootstrapStatus();
   };
 
@@ -255,6 +272,10 @@ export default function App() {
       setMembers((prev) => prev.filter((m) => m.id !== id));
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       if (err?.message === 'Member not found') {
         setMembers((prev) => prev.filter((m) => m.id !== id));
         if (token) await loadAllPortalData(token, true);
@@ -303,6 +324,10 @@ export default function App() {
       setStaffLogs((prev) => prev.filter((l) => l.id !== id));
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       if (err?.message === 'Staff log not found') {
         setStaffLogs((prev) => prev.filter((l) => l.id !== id));
         if (token) await loadAllPortalData(token, true);
@@ -356,6 +381,10 @@ export default function App() {
       setExpenses((prev) => prev.filter((e) => e.id !== id));
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       if (err?.message === 'Expense log not found') {
         setExpenses((prev) => prev.filter((e) => e.id !== id));
         if (token) await loadAllPortalData(token, true);
@@ -377,6 +406,10 @@ export default function App() {
       });
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       setBannerError(err?.message || 'Failed to review expense.');
       if (token) await loadAllPortalData(token, true);
     }
@@ -384,13 +417,70 @@ export default function App() {
 
   const handleUpdateBudget = async (
     category: string,
-    threeMonthBudgetMvr: number
+    payload: {
+      threeMonthBudgetMvr?: number;
+      monthlyBudgetMvr?: number;
+      allTimeBudgetMvr?: number;
+    }
   ) => {
     await apiFetch('/api/budgets', token, {
       method: 'PUT',
-      body: JSON.stringify({ category, threeMonthBudgetMvr }),
+      body: JSON.stringify({ category, ...payload }),
     });
     if (token) await loadAllPortalData(token, true);
+  };
+
+  const handleUploadBudgetContribution = async (payload: {
+    memberId: number;
+    category: string;
+    amountMvr: number;
+    contributionDate: string;
+    note: string;
+    receiptImage?: string | null;
+    addToBudgetTotals: boolean;
+  }) => {
+    await apiFetch('/api/budget-contributions', token, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    if (token) await loadAllPortalData(token, true);
+  };
+
+  const handleReviewBudgetContribution = async (
+    id: number,
+    decision: 'Approved' | 'Rejected',
+    reviewNote?: string
+  ) => {
+    try {
+      await apiFetch(`/api/budget-contributions/${id}/review`, token, {
+        method: 'PATCH',
+        body: JSON.stringify({ decision, reviewNote }),
+      });
+      if (token) await loadAllPortalData(token, true);
+    } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
+      setBannerError(err?.message || 'Failed to review budget contribution.');
+      if (token) await loadAllPortalData(token, true);
+    }
+  };
+
+  const handleDeleteBudgetContribution = async (id: number) => {
+    try {
+      await apiFetch(`/api/budget-contributions/${id}`, token, {
+        method: 'DELETE',
+      });
+      setBudgetContributions((prev) => prev.filter((c) => c.id !== id));
+      if (token) await loadAllPortalData(token, true);
+    } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
+      setBannerError(err?.message || 'Failed to delete budget contribution.');
+    }
   };
 
   // Event mutations
@@ -431,6 +521,17 @@ export default function App() {
     if (token) await loadAllPortalData(token, true);
   };
 
+  const handleUpdateEventBudget = async (
+    id: number,
+    estimatedBudgetMvr: number
+  ) => {
+    await apiFetch(`/api/events/${id}/budget`, token, {
+      method: 'PATCH',
+      body: JSON.stringify({ estimatedBudgetMvr }),
+    });
+    if (token) await loadAllPortalData(token, true);
+  };
+
   const handleDeleteEvent = async (id: number) => {
     try {
       await apiFetch(`/api/events/${id}`, token, {
@@ -439,6 +540,10 @@ export default function App() {
       setEvents((prev) => prev.filter((e) => e.id !== id));
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       if (err?.message === 'Event not found') {
         setEvents((prev) => prev.filter((e) => e.id !== id));
         if (token) await loadAllPortalData(token, true);
@@ -492,6 +597,10 @@ export default function App() {
       setEventReviews((prev) => prev.filter((r) => r.id !== id));
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       if (err?.message === 'After-review report not found') {
         setEventReviews((prev) => prev.filter((r) => r.id !== id));
         if (token) await loadAllPortalData(token, true);
@@ -545,6 +654,10 @@ export default function App() {
       setRegulations((prev) => prev.filter((r) => r.id !== id));
       if (token) await loadAllPortalData(token, true);
     } catch (err: any) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearExpiredSession();
+        return;
+      }
       if (err?.message === 'Regulation not found') {
         setRegulations((prev) => prev.filter((r) => r.id !== id));
         if (token) await loadAllPortalData(token, true);
@@ -557,9 +670,9 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="min-h-screen seagull-camo-canvas flex items-center justify-center">
-        <div className="text-center space-y-2 seagull-camo-surface border border-blue-200 rounded-xl px-8 py-6 shadow-sm">
-          <div className="w-9 h-9 border-2 border-[#1D4ED8] border-t-transparent rounded-full animate-spin mx-auto" />
-          <p className="text-xs font-medium text-[#0F294D]">Loading SEAGULL Portal...</p>
+        <div className="text-center space-y-2 seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl px-8 py-6 shadow-sm">
+          <div className="w-9 h-9 border-2 border-[#384375] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-xs font-medium text-[#262A34]">Loading SEAGULL Portal...</p>
         </div>
       </div>
     );
@@ -569,17 +682,27 @@ export default function App() {
     return (
       <AuthGate
         needsCommanderSetup={needsCommanderSetup}
+        sessionNotice={sessionNotice}
+        onClearNotice={() => setSessionNotice(null)}
         onPortalAuthSuccess={(portalToken) => {
-          setAuthMode('portal');
+          try {
+            window.sessionStorage.setItem(PORTAL_TOKEN_KEY, portalToken);
+          } catch {
+            // Ignore storage errors
+          }
+          setSessionNotice(null);
           setToken(portalToken);
-        }}
-        onFirebaseAuthSuccess={(idToken) => {
-          setAuthMode('firebase');
-          setToken(idToken);
         }}
       />
     );
   }
+
+  const canAccessStaffLeave = currentMember
+    ? canViewStaffLeave(currentMember.designation)
+    : false;
+  const userIsBudgetOfficer = currentMember
+    ? isBudgetOfficer(currentMember.designation)
+    : false;
 
   const navItems: { key: TabKey; label: string; icon: React.ReactNode }[] = [
     {
@@ -592,9 +715,18 @@ export default function App() {
       label: 'Staff Roster',
       icon: <Users className="w-4 h-4" />,
     },
+    ...(canAccessStaffLeave
+      ? [
+          {
+            key: 'leave' as TabKey,
+            label: 'Staff Leave',
+            icon: <CalendarClock className="w-4 h-4" />,
+          },
+        ]
+      : []),
     {
       key: 'expenses',
-      label: 'Expenses & Oversight',
+      label: userIsBudgetOfficer ? 'Expenses & Oversight' : 'Receipts & Amounts',
       icon: <Receipt className="w-4 h-4" />,
     },
     {
@@ -613,18 +745,18 @@ export default function App() {
     navItems.find((n) => n.key === activeTab)?.label ?? 'Command Dashboard';
 
   return (
-    <div className="min-h-screen seagull-camo-canvas text-slate-900 flex">
+    <div className="min-h-screen seagull-camo-canvas text-[#1A1F2E] flex">
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 relative bg-[#071A3C] text-white shrink-0 border-r border-blue-950 overflow-hidden">
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 relative bg-[#1D2230] text-white shrink-0 border-r border-[#384375] overflow-hidden">
         <img
-          src="/assets/aistudio/Screenshot_2026-12-01_220449_898a7c57.png"
+          src="/assets/aistudio/IMG-20261003-WA0036_a5bd9d87.jpg"
           alt=""
           aria-hidden="true"
           className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#061530]/85 via-[#071A3C]/80 to-[#051229]/92 pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-b from-[#1A1F2E]/88 via-[#262E4D]/75 to-[#161923]/92 pointer-events-none" />
 
-        <div className="relative z-10 px-6 py-5 border-b border-white/10 flex items-center gap-3">
+        <div className="relative z-10 px-6 py-5 border-b border-white/15 flex items-center gap-3">
           <img
             src="/src/assets/images/seagull_crest_emblem_1796138590465.jpg"
             alt="SEAGULL Emblem"
@@ -646,8 +778,8 @@ export default function App() {
                 onClick={() => setActiveTab(item.key)}
                 className={`w-full px-3.5 py-2.5 rounded-lg text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? 'bg-[#1D4ED8] text-white shadow-sm border border-blue-400/30'
-                    : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+                    ? 'bg-[#4E5DA8] text-white shadow-sm border border-[#DCE4F4]/35'
+                    : 'text-[#DCE4F4]/90 hover:bg-white/12 hover:text-white'
                 }`}
               >
                 {item.icon}
@@ -658,20 +790,20 @@ export default function App() {
         </nav>
 
         {currentMember && (
-          <div className="relative z-10 p-4 border-t border-white/10 space-y-3 bg-[#051229]/55">
+          <div className="relative z-10 p-4 border-t border-white/15 space-y-3 bg-[#171B26]/75">
             <div className="flex items-center gap-2.5">
               {currentMember.avatarImage && (
                 <img
                   src={currentMember.avatarImage}
                   alt={currentMember.name}
-                  className="w-9 h-9 rounded-lg object-cover border border-white/20 shrink-0"
+                  className="w-9 h-9 rounded-lg object-cover border border-white/25 shrink-0"
                 />
               )}
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-white truncate">
                   {currentMember.rank} {currentMember.name}
                 </p>
-                <p className="text-xs text-blue-200 truncate mt-0.5">
+                <p className="text-xs text-[#DCE4F4] truncate mt-0.5">
                   {currentMember.designation} ·{' '}
                   <span className="font-mono">{currentMember.serviceNumber}</span>
                 </p>
@@ -680,7 +812,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleSignOut}
-              className="w-full px-3 py-2 text-xs font-medium text-blue-100 bg-white/10 hover:bg-white/15 rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full px-3 py-2 text-xs font-medium text-[#DCE4F4] bg-white/10 hover:bg-white/18 rounded-lg flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign Out</span>
@@ -693,18 +825,18 @@ export default function App() {
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-slate-900/50"
+            className="fixed inset-0 bg-[#171B26]/65"
             onClick={() => setMobileNavOpen(false)}
           />
-          <aside className="relative w-64 bg-[#071A3C] text-white flex flex-col h-full z-10 overflow-hidden">
+          <aside className="relative w-64 bg-[#1D2230] text-white flex flex-col h-full z-10 overflow-hidden">
             <img
-              src="/assets/aistudio/Screenshot_2026-12-01_220449_898a7c57.png"
+              src="/assets/aistudio/IMG-20261003-WA0036_a5bd9d87.jpg"
               alt=""
               aria-hidden="true"
               className="absolute inset-0 w-full h-full object-cover opacity-55 pointer-events-none"
             />
-            <div className="absolute inset-0 bg-gradient-to-b from-[#061530]/85 via-[#071A3C]/80 to-[#051229]/92 pointer-events-none" />
-            <div className="relative z-10 px-5 py-4 border-b border-white/10 flex items-center justify-between">
+            <div className="absolute inset-0 bg-gradient-to-b from-[#1A1F2E]/88 via-[#262E4D]/75 to-[#161923]/92 pointer-events-none" />
+            <div className="relative z-10 px-5 py-4 border-b border-white/15 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/src/assets/images/seagull_crest_emblem_1796138590465.jpg"
@@ -717,7 +849,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
-                className="p-1 text-blue-100 cursor-pointer"
+                className="p-1 text-[#DCE4F4] cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -733,8 +865,8 @@ export default function App() {
                   }}
                   className={`w-full px-3 py-2.5 rounded-lg text-sm font-medium flex items-center gap-3 cursor-pointer ${
                     activeTab === item.key
-                      ? 'bg-[#1D4ED8] text-white'
-                      : 'text-blue-100/80 hover:bg-white/10'
+                      ? 'bg-[#4E5DA8] text-white'
+                      : 'text-[#DCE4F4]/85 hover:bg-white/10'
                   }`}
                 >
                   {item.icon}
@@ -743,17 +875,17 @@ export default function App() {
               ))}
             </nav>
             {currentMember && (
-              <div className="relative z-10 p-4 border-t border-white/10 space-y-2.5 bg-[#051229]/55">
+              <div className="relative z-10 p-4 border-t border-white/15 space-y-2.5 bg-[#171B26]/75">
                 <p className="text-xs font-semibold text-white">
                   {currentMember.rank} {currentMember.name}
                 </p>
-                <p className="text-[11px] text-blue-200">
+                <p className="text-[11px] text-[#DCE4F4]">
                   {currentMember.designation} · {currentMember.serviceNumber}
                 </p>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="w-full py-2 text-xs font-medium text-blue-100 bg-white/10 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="w-full py-2 text-xs font-medium text-[#DCE4F4] bg-white/10 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                   <span>Sign Out</span>
@@ -767,23 +899,23 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar Contract */}
-        <header className="seagull-camo-surface border-b border-blue-200 px-5 lg:px-8 py-4 flex items-center justify-between gap-6">
+        <header className="seagull-camo-surface border-b border-[#5D6BB4]/35 px-5 lg:px-8 py-4 flex items-center justify-between gap-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
-              className="lg:hidden p-2 text-[#0F294D] hover:bg-white/70 rounded-lg cursor-pointer"
+              className="lg:hidden p-2 text-[#262A34] hover:bg-white/75 rounded-lg cursor-pointer"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs text-slate-600">
-                <span className="font-semibold text-[#0F294D]">SEAGULL</span>
+                <span className="font-semibold text-[#384375]">SEAGULL</span>
                 <span aria-hidden="true">/</span>
                 <span className="truncate">{activeTitle}</span>
               </div>
-              <h1 className="text-lg font-semibold text-[#0F294D] truncate">
+              <h1 className="text-lg font-semibold text-[#262A34] truncate">
                 {activeTitle}
               </h1>
             </div>
@@ -799,7 +931,7 @@ export default function App() {
               type="button"
               onClick={() => token && loadAllPortalData(token, true)}
               disabled={refreshing}
-              className="px-3.5 py-2 text-xs font-medium text-blue-800 bg-white/90 border border-blue-200 hover:bg-white rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-3.5 py-2 text-xs font-medium text-[#384375] bg-white/95 border border-[#5D6BB4]/35 hover:bg-white rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
@@ -832,11 +964,11 @@ export default function App() {
                 {[1, 2, 3, 4].map((k) => (
                   <div
                     key={k}
-                    className="h-28 seagull-camo-surface border border-blue-200 rounded-xl animate-pulse"
+                    className="h-28 seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl animate-pulse"
                   />
                 ))}
               </div>
-              <div className="h-96 seagull-camo-surface border border-blue-200 rounded-xl animate-pulse" />
+              <div className="h-96 seagull-camo-surface border border-[#5D6BB4]/35 rounded-xl animate-pulse" />
             </div>
           ) : (
             <>
@@ -844,13 +976,20 @@ export default function App() {
                 <DashboardView
                   summary={dashboard}
                   expenses={expenses}
+                  budgets={budgets}
+                  budgetContributions={budgetContributions}
                   events={events}
                   members={members}
                   staffLogs={staffLogs}
                   eventReviews={eventReviews}
                   regulations={regulations}
+                  currentMemberId={currentMember.id}
                   currentDesignation={currentMember.designation}
                   onReviewExpense={handleReviewExpense}
+                  onUpdateBudget={handleUpdateBudget}
+                  onUploadContribution={handleUploadBudgetContribution}
+                  onReviewContribution={handleReviewBudgetContribution}
+                  onDeleteContribution={handleDeleteBudgetContribution}
                   onNavigate={setActiveTab}
                 />
               )}
@@ -872,16 +1011,35 @@ export default function App() {
                 />
               )}
 
+              {activeTab === 'leave' && currentMember && canAccessStaffLeave && (
+                <StaffLeaveView
+                  members={members}
+                  staffLogs={staffLogs}
+                  currentDesignation={currentMember.designation}
+                  onUpdateMemberStatus={(memberId, status) =>
+                    handleUpdateMember(memberId, { status })
+                  }
+                  onCreateStaffLog={handleCreateStaffLog}
+                />
+              )}
+
               {activeTab === 'expenses' && currentMember && (
                 <ExpensesView
                   expenses={expenses}
                   budgets={budgets}
+                  budgetContributions={budgetContributions}
+                  members={members}
+                  summary={dashboard}
+                  currentMemberId={currentMember.id}
                   currentDesignation={currentMember.designation}
                   onSubmitExpense={handleSubmitExpense}
                   onEditExpense={handleEditExpense}
                   onDeleteExpense={handleDeleteExpense}
                   onReviewExpense={handleReviewExpense}
                   onUpdateBudget={handleUpdateBudget}
+                  onUploadContribution={handleUploadBudgetContribution}
+                  onReviewContribution={handleReviewBudgetContribution}
+                  onDeleteContribution={handleDeleteBudgetContribution}
                 />
               )}
 
@@ -895,6 +1053,7 @@ export default function App() {
                   currentDesignation={currentMember.designation}
                   onCreateEvent={handleCreateEvent}
                   onEditEvent={handleEditEvent}
+                  onUpdateEventBudget={handleUpdateEventBudget}
                   onDeleteEvent={handleDeleteEvent}
                   onCreateReview={handleCreateReview}
                   onEditReview={handleEditReview}
